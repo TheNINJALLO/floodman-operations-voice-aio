@@ -65,7 +65,11 @@ def needs_conversation_recovery(stage: str, text: str) -> bool:
         estimate_request_followup(text) or estimate_wait(text, followup=True)
     ):
         return False
-    if wording(text) == "what do you do":
+    question = wording(text)
+    if question in {"what do you do", "do you fix foundation cracks", "do you encapsulate crawl spaces"}:
+        return False
+    if re.fullmatch(r"(?:do|can) you (?:do|install|repair|replace|work on) (?:asphalt |metal )?"
+                    r"(?:roofs?|roofing|shingles)(?: too)?", question):
         return False
     if re.search(r"\b(?:northern michigan|west michigan|grand rapids|traverse? city|service area|what services|"
                  r"water ?proofing|encapsulation|remediation)\b", words):

@@ -5,6 +5,7 @@ from app.config import Settings
 from app.conversation import memory
 from app.guided_intake import offer_reply
 from app.intake import spoken_address, spoken_phone
+from app.streaming_stt import needs_conversation_recovery
 from app.voice_core import call_completed
 from test_conversation import core
 
@@ -290,3 +291,32 @@ async def test_early_goodbye_ends_offer_and_interrupted_farewell_can_resume(agen
     assert (await agent.process(session, "Goodbye")).end_call
     assert not (await agent.process(session, "Sure")).end_call
     assert session.state.stage == "message_topic" and not agent.notifier.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last", ["NO THAT'S ALL GOOD BY", "No, good bye.", "No, I'm all set", "That's it"])
+async def test_spoken_farewell_ends_offer_once(agent, last):
+    session = agent.create_session("spoken-farewell")
+    await agent.process(session, "Do you do roofing too?")
+    reply = await agent.process(session, last)
+    assert reply.end_call and "Goodbye" in reply.text
+    assert "message" not in reply.text and not agent.notifier.sent
+
+
+@pytest.mark.asyncio
+async def test_extra_words_are_not_a_farewell(agent):
+    session = agent.create_session("still-speaking")
+    await agent.process(session, "Can I speak with someone?")
+    reply = await agent.process(session, "Before I say good by, do you handle mold?")
+    assert not reply.end_call and session.state.stage == "callback_offer"
+
+
+@pytest.mark.parametrize("question", [
+    "DO YOU FIX CRACKS IN FOUNDATIONS", "DO YOU ENCAPSULATE CRAWLSPACES",
+    "DO YOU DO ROOFING TOO", "DO YOU GUYS INSTALL ASPHALT SHINGLES",
+])
+def test_clear_service_questions_do_not_wait_for_second_transcription(question):
+    assert not needs_conversation_recovery("issue", question)
+    assert needs_conversation_recovery("water_condition", question)
+    assert needs_conversation_recovery("issue", question + " MY ADDRESS IS 123 MAIN STREET")
+    assert needs_conversation_recovery("issue", "DO YOU DO SOMETHING TOO")

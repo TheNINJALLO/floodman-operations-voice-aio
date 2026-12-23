@@ -655,7 +655,10 @@ class VoiceCore:
             return self._planned(session, self.greeting())
         info.pop("wrapup_silence_cue", None)
         info.pop("hold_timeouts", None)
-        goodbye = bool(re.search(r"\b(?:goodbye|bye)\b", normalized(transcript))) and closing_finished(transcript)
+        parting = re.search(r"\b(?:goodbye|good by|bye)\b", normalized(transcript))
+        if use_guide and not parting and state.stage in {"callback_offer", "callback_declined"}:
+            parting = re.search(r"\b(?:all set|that (?:s|is) (?:it|all|everything)|nothing else)\b", normalized(transcript))
+        goodbye = bool(parting) and closing_finished(transcript)
         if goodbye:
             info.pop("speech_fragments", None)
         if info.get("speech_fragments") and not unfinished_turn(transcript) and not hold_requested(transcript) and not identity_question(transcript):

@@ -21,7 +21,9 @@ QUESTIONS = {
 
 def closing_finished(transcript: str) -> bool:
     """Recognize a complete wrap-up answer, never a substring of new details."""
-    text = normalized(transcript)
+    # The streaming recognizer sometimes renders a final goodbye as GOOD BY.
+    # Keep the full-turn check so a correction after it is never discarded.
+    text = re.sub(r"\bgood bye?\b", "goodbye", normalized(transcript))
     polite = r"(?:ok|okay|all right|alright|well|oh|yes|yeah|no|nope|nah|thanks|thank you|bye|goodbye)"
     ending = (
         r"no|nope|nah|none|nothing(?: else| more)?|no more|"
