@@ -8,7 +8,7 @@ from app.company_conversation import estimate_inquiry, estimate_wait
 from app.conversation import memory
 from app.intake import address_answer, detect_flood_emergency, spoken_address
 from app.speech_activity import SpeechActivity
-from app.streaming_stt import StreamingLocalSTT
+from app.streaming_stt import StreamingLocalSTT, needs_conversation_recovery
 from test_company_conversation import ContextModel
 from test_conversation import core
 from test_local_streaming_trial import FakeRecognizer
@@ -105,6 +105,18 @@ async def test_request_referring_to_last_offer_keeps_the_subject_without_booking
     assert not core.notifier.sent and not reply.transfer_number
     await core.process(session, "There is a crack in the foundation")
     assert session.state.service_key == "foundation_repair"
+
+
+@pytest.mark.asyncio
+async def test_streamed_estimate_followups_do_not_wait_for_a_redundant_decode(core):
+    session = core.create_session("spoken-visit")
+    for text in ("DO YOU GUISE DO ESTIMATES", "HOW SOON COULD I GET ONE", "O K I'D LIKE ONE PLEASE"):
+        assert not needs_conversation_recovery("issue", text)
+        reply = await core.process(session, text)
+    assert "take a look at" in reply.text and session.state.stage == "service_detail"
+    assert needs_conversation_recovery("water_condition", "HOW SOON COULD I GET ONE")
+    assert needs_conversation_recovery("issue", "O K I WOULD NOT LIKE ONE PLEASE")
+    assert needs_conversation_recovery("issue", "HOW SOON COULD I GET ONE MY NUMBER IS")
 
 
 @pytest.mark.asyncio

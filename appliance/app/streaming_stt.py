@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 import numpy as np
 
 from app.call_diagnostics import emit_current
+from app.company_conversation import estimate_request_followup, estimate_wait
 from app.config import Settings
 from app.conversation import closing_finished, gratitude, hold_requested, unfinished_turn
 from app.intake import normalized
@@ -54,6 +55,13 @@ def needs_conversation_recovery(stage: str, text: str) -> bool:
         return True  # Accurate negation matters to the existing urgency rules.
     if re.search(r"\bmy (?:email|address|phone|number)\b|@", text, re.I):
         return True
+    # The streaming recognizer can already hear complete short follow-ups.
+    # This only skips a second transcription. The conversation planner still
+    # requires a preceding offer and decides what the caller is referring to.
+    if stage in {"issue", "anything_else", "additional_message"} and (
+        estimate_request_followup(text) or estimate_wait(text, followup=True)
+    ):
+        return False
     if wording(text) == "what do you do":
         return False
     if re.search(r"\b(?:northern michigan|west michigan|grand rapids|traverse? city|service area|what services|"

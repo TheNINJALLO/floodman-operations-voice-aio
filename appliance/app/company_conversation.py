@@ -35,7 +35,7 @@ def estimate_wait(text: str, *, followup: bool = False) -> bool:
     """Distinguish waiting for a visit from visit duration or a booking request."""
     words = normalized(text)
     if followup and re.fullmatch(
-        r"(?:(?:so|and|okay|well|oh) )*(?:how soon|how far out|how long (?:is )?the wait|"
+        r"(?:(?:so|and|okay|ok|o k|well|oh) )*(?:how soon|how far out|how long (?:is )?the wait|"
         r"when (?:can|could|would) (?:you|they|someone) (?:come out|come by|get here|be here)|"
         r"how soon (?:can|could) (?:i|we) get one)", words,
     ):
@@ -55,7 +55,7 @@ def estimate_wait(text: str, *, followup: bool = False) -> bool:
 def estimate_request_followup(text: str) -> bool:
     """An explicit request referring to the last estimate offer, never just 'yes'."""
     return bool(re.fullmatch(
-        r"(?:(?:ok|okay|and|yes|yeah|thanks|please|well|so) )*"
+        r"(?:(?:ok|o k|okay|and|yes|yeah|thanks|please|well|so) )*"
         r"(?:i (?:d like|would like|want|need)|(?:can|could) (?:i|we) (?:get|request|have)|"
         r"please (?:arrange|request)|(?:can|could) you (?:arrange|set up)) "
         r"(?:one|an estimate|an inspection)(?: for me| for us)?(?: please| thanks)?",
