@@ -584,11 +584,15 @@ class VoiceCore:
         if gratitude(transcript) and state.stage not in {"anything_else", "additional_message"}:
             return self._planned(session, "You're welcome.")
         bank = self.knowledge.prepared_answers
+        previous_id = dialogue.pop("faq_id", "")
         prepared = bank.match(transcript, topic=dialogue.get("topic", ""), description=state.description,
-                              previous_id=dialogue.pop("faq_id", ""))
+                              previous_id=previous_id)
+        previous = bank.by_id.get(previous_id)
+        invited_town = previous and bank.topic_for(previous) == "service_area"
         area_answer = "" if prepared else self.business.coverage_answer(
             transcript, following_area=dialogue.get("topic") == "service_area",
-            allow_bare_city=state.stage == "issue" and not state.description,
+            allow_bare_city=bool(invited_town and state.stage == "issue" and not state.description
+                                 and not closing_finished(transcript) and not unfinished_turn(transcript)),
         )
         question_like = bool(prepared or area_answer) or self._question_like(transcript) or company.is_question(transcript, has_topic=bool(dialogue))
         if contact_side_detail(transcript, state.stage) and not question_like and not normalize_confirmation(transcript):

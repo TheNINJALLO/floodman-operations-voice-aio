@@ -15,6 +15,7 @@ def estimate_inquiry(text: str) -> bool:
     words = normalized(text)
     topic = r"(?:estimates?|inspections?|consultations?)"
     return bool(re.fullmatch(rf"(?:free |pre )?{topic}", words) or re.search(
+        rf"\bhow much (?:do|would|will) you charge (?:to (?:do|perform)|for) (?:(?:a|an|the) )?{topic}\b", words) or re.search(
         rf"\b(?:do|offer|provide|give)(?: (?:you|you guys|you guise|floodman))?"
         rf"(?: (?:do|offer|provide|give))? (?:free |pre )?{topic}\b", words) or re.search(
         rf"\b(?:is|are) (?:(?:a|an|the|your|these|those) )?{topic} (?:really )?free\b|"
@@ -42,7 +43,7 @@ def is_question(text: str, *, has_topic: bool = False) -> bool:
 
 def search_query(text: str, dialogue: dict, description: str = "") -> str:
     topic = classify_service(text).get("service_key", "")
-    if topic:
+    if topic or re.search(r"\b(?:basements?|foundations?|crawlspaces?|sump pumps?)\b", normalized(text)):
         return text
     if re.search(r"\b(?:it|that|this|those|they|process|also|too)\b", normalized(text)):
         previous = dialogue.get("turns", [])[-1:]
@@ -63,7 +64,7 @@ def policy_question(text: str) -> bool:
 def missing_answer(text: str) -> str:
     """Ask for a clearer service name without guessing what the caller said."""
     words = normalized(text)
-    if not policy_question(text) and re.search(r"\b(?:do|can|could) you (?:guys |guise )?(?:do|handle|work on|help with|take care of)\b", words):
+    if not policy_question(text) and re.match(r"^(?:do|can|could) you (?:guys |guise )?(?:do|handle|work on|help with|take care of)\b", words):
         return "Sorry, I missed the kind of work you meant. What's going on at the property?"
     if re.search(r"\b(?:office hours|open|close|closed)\b", words):
         return "I don't have the regular office hours here. You can call any time for urgent water damage."

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from app.intake import SUPPORTED_ALIASES, normalized, phrase_match
 from app.prepared_answers import CATEGORIES, PreparedAnswers
 
 
@@ -137,11 +138,17 @@ class KnowledgeBase:
         path.unlink()
         self.reload()
 
+    @staticmethod
+    def _named_services(query: str) -> set[str]:
+        words = normalized(query)
+        return {key for key, aliases in SUPPORTED_ALIASES.items() if any(phrase_match(words, name) for name in aliases)}
+
     def search(self, query: str, top_k: int = 4, max_chars: int = 5200) -> list[KnowledgeDocument]:
         terms = self._tokens(query)
         if not terms:
             return []
         scored: list[tuple[float, KnowledgeDocument]] = []
+        named = self._named_services(query)
         for document in self.documents:
             if document.category == "prepared_answers":
                 continue
@@ -150,6 +157,8 @@ class KnowledgeBase:
             overlap = len(terms & body)
             title_overlap = len(terms & title)
             score = title_overlap * 3.0 + overlap + (overlap / max(1.0, math.sqrt(len(body))))
+            if CATEGORIES.get(document.category) in named:
+                score += 8
             if score > 0:
                 scored.append((score, document))
         result: list[KnowledgeDocument] = []
@@ -174,13 +183,13 @@ class KnowledgeBase:
         """Give each service in a comparison room for its own approved details."""
         terms = self._tokens(query)
         intent = intent_query or query
-        procedural = bool(re.search(r"\b(?:how|involve|process|explain|happens)\b", intent, re.I)) and not bool(re.search(r"\b(?:how long|how many years|in business|been around|experience)\b", intent, re.I))
-        compare = bool(re.search(r"\b(?:compare|difference|different|versus|vs)\b", query, re.I))
+        procedural = bool(re.search(r"\b(?:how|involve|process|explain|happens|compare|difference|different|versus|vs)\b", intent, re.I)) and not bool(re.search(r"\b(?:how long|how many years|in business|been around|experience)\b", intent, re.I))
+        named = self._named_services(intent)
         matches = documents if documents is not None else self.search(query, top_k=3)
+        services = [doc for doc in matches if CATEGORIES.get(doc.category) in named]
+        compare = len({doc.category for doc in services}) > 1
         if compare:
-            services = [doc for doc in matches if doc.category in CATEGORIES]
-            if len(services) >= 2:
-                matches = services
+            matches = services
         chunks, used = [], 0
         for document in matches[:2 if compare else 1]:
             limit = min(1200, used + (600 if compare else 1200))

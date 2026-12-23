@@ -113,6 +113,7 @@ def identity_question(transcript: str) -> bool:
     return normalized(transcript) in {
         "are you a real person", "are you human", "is this a computer", "am i speaking with a computer",
         "are you an ai", "are you a robot", "are you a person", "is this an ai",
+        "who are you", "who is this", "who am i talking to", "who am i speaking with",
     }
 
 

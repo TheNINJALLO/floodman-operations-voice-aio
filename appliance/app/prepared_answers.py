@@ -40,6 +40,13 @@ def wording(text: str) -> str:
     words = re.sub(r"\bflood man\b", "floodman", words)
     words = re.sub(r"\bwater proofing\b", "waterproofing", words)
     words = re.sub(r" (?:please|thanks|thank you)$", "", words)
+    # A spoken introduction often leaves an indirect question behind.
+    if re.fullmatch(r"(?:tell me )?what (?:(?:all|exactly) )?(?:do )?you (?:actually |exactly |all )?do(?: exactly)?", words):
+        return "what do you do"
+    if re.fullmatch(r"(?:tell me )?what (?:kind of |type of )?services (?:do )?you (?:do|provide|offer|have)", words):
+        return "what services do you offer"
+    if re.fullmatch(r"(?:tell me )?what (?:kind|type) of work (?:do )?you do", words):
+        return "what kind of work do you do"
     return words
 
 
@@ -49,7 +56,8 @@ def wording(text: str) -> str:
 SERVICE_SUBJECTS = {
     "water_damage_restoration": ("water damage", "water damage restoration", "water mitigation", "flood cleanup", "water extraction"),
     "basement_waterproofing": ("basement waterproofing", "waterproofing", "wet basements", "leaky basements", "basement leaks"),
-    "foundation_repair": ("foundation repair", "foundation repairs", "foundations", "foundation cracks", "bowing walls"),
+    "foundation_repair": ("foundation repair", "foundation repairs", "foundations", "foundation cracks", "bowing walls",
+                          "a cracked foundation", "a foundation crack", "a crack in the foundation", "cracks in the foundation"),
     "crawl_space_encapsulation": ("crawl spaces", "a crawl space", "crawl space", "crawl space encapsulation", "encapsulation"),
     "mold_remediation": ("mold", "mold removal", "mold remediation", "mold cleanup"),
     "sump_pump_and_drainage": ("drainage", "sump pumps", "sump pump", "sump pump problems", "sump pumps and drainage"),
@@ -69,8 +77,8 @@ MORE_DETAIL = {
 
 def service_subject(words: str) -> str:
     match = re.fullmatch(
-        r"(?:tell me (?:more )?about|what (?:about|is|s)|explain|how do you (?:handle|deal with)|"
-        r"(?:do|can|could|would) you (?:do|offer|provide|handle|work on|deal with|help (?:me )?with)) (.+?)(?: too| as well)?",
+        r"(?:tell me (?:more )?about|what (?:about|is|s|can you do for)|explain|how do you (?:handle|deal with)|"
+        r"(?:do|can|could|would) you (?:do|offer|provide|handle|take care of|work on|deal with|help (?:me )?with)) (.+?)(?: too| as well)?",
         words,
     )
     if not match:
@@ -151,6 +159,12 @@ class PreparedAnswers:
             return direct[0] if len(direct) == 1 else None
         if previous_id in MORE_DETAIL and key in {"tell me more", "can you tell me more", "tell me more about that", "what else"}:
             return self.by_id.get(MORE_DETAIL[previous_id])
+        if re.fullmatch(
+            r"(?:what (?:can you do for|about)|(?:can|do|could) you (?:help (?:me )?with|fix|handle)) "
+            r"(?:a|my|our|the) basement (?:that )?(?:leaks|gets wet|gets damp|takes on water) "
+            r"(?:after (?:heavy )?rain|(?:when|whenever|every time) it rains)", key,
+        ):
+            return self.by_id.get("basement-rain")
         subject = service_subject(key)
         if subject:
             return self.process_answer(subject)

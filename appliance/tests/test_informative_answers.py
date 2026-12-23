@@ -57,6 +57,28 @@ async def test_city_uses_live_list_and_only_exact_place(core):
 
 
 @pytest.mark.asyncio
+async def test_unlisted_town_after_invitation_is_not_intake_or_a_promise(core):
+    session = core.create_session("unlisted")
+    await core.process(session, "Do you guys service Northern Michigan?")
+    reply = await core.process(session, "Detroit")
+    assert "check whether" in reply.text and session.state.stage == "issue"
+    assert not session.state.description and not session.state.address
+    await core.process(session, "Do you serve West Michigan?")
+    assert (await core.process(session, "That's all")).end_call
+
+
+@pytest.mark.asyncio
+async def test_plain_language_problems_change_topics_even_if_model_down(core):
+    session = core.create_session("problem-wording")
+    assert "digital assistant" in (await core.process(session, "Who am I talking to?")).text
+    await core.process(session, "What about crawl spaces?")
+    reply = await core.process(session, "What can you do for a basement that leaks every time it rains?")
+    assert "gutters" in reply.text and "crawl" not in reply.text
+    reply = await core.process(session, "What about a crack in the foundation?")
+    assert "shifted" in reply.text and session.state.stage == "issue"
+
+
+@pytest.mark.asyncio
 async def test_area_answer_does_not_swallow_pending_contact(core):
     session = core.create_session("contact-town")
     session.state.stage = "name"
@@ -84,6 +106,19 @@ async def test_natural_service_phrasing_and_short_followup(core, question, detai
     follow_up = await core.process(session, "What's involved?")
     assert detail in follow_up.text and session.state.stage == "email" and not session.state.email
     assert not core.notifier.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", [
+    "Can you tell me what you guys do?", "I was wondering what kind of work you do",
+    "What exactly do you do?", "Could you tell me what services you provide?",
+])
+async def test_indirect_company_overviews_include_real_services(core, question):
+    session = core.create_session("indirect")
+    reply = await core.process(session, question)
+    assert "basements" in reply.text and "mold" in reply.text and "sump pumps" in reply.text
+    assert "free inspections" in (await core.process(session, "How much do you charge to do an inspection?")).text
+    assert session.state.stage == "issue"
 
 
 @pytest.mark.asyncio
@@ -124,6 +159,8 @@ def test_comparison_includes_both_approved_services(project_root):
     kb = KnowledgeBase(project_root / "knowledge")
     facts = kb.answer_context("How is basement waterproofing different from crawl space encapsulation?")
     assert "vapor barrier" in facts and "grading" in facts and len(facts) <= 1200
+    mixed = kb.answer_context("How do you handle mold in a basement with water damage?")
+    assert "HEPA" in mixed and "water extraction" in mixed and len(mixed) <= 1200
     assert "Ask whether" not in kb.answer_context("How does water damage restoration work?")
 
 

@@ -94,7 +94,12 @@ class BusinessDirectory:
             return f"Yes, {city.title()} is in our published service area. We can check the address and the work you need from there."
         # "Do you service sump pumps?" and "Do you cover the cost?" aren't
         # locations. Only offer a manual check for a place-like response.
-        if not match or policy_question(place) or classify_service(place)["service_key"]:
+        if not match and (not re.fullmatch(r"[a-z]{3,}(?: [a-z]{3,})?", place) or re.search(
+            r"\b(?:sorry|hello|hey|bye|goodbye|thanks|thank|more|nothing|okay|yeah|yes|nope|help|repeat|again|"
+            r"question|where|what|how|why|when|call|need|leak|leaks|wet|damp|seepage|cracks?|urgent|emergency)\b", place
+        )):
+            return ""
+        if policy_question(place) or classify_service(place)["service_key"]:
             return ""
         if re.search(r"\b(?:damage|homes?|businesses|commercial|properties|rentals?|water|basements?|pumps?|"
                      r"foundations?|estimates?|inspections?|area|appointments?|work|house|job|emergencies|repairs?|"
