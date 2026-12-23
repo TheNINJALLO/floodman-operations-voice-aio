@@ -29,3 +29,24 @@ Applied conversation goals:
 Existing deterministic emergency routing, business facts, account verification,
 and compliance controls retain their authority. Conflicting historical campaign
 instructions do not change those decisions.
+
+## Follow-up questions and pauses
+
+An estimate question can arrive during a readback or after the last intake
+question. Avery distinguishes the offer, the wait for a visit and a request
+for an estimate. The configured callback window applies to a return call.
+It never supplies an arrival time or a booking. An explicit request such as
+“could I get one?” can refer to the preceding estimate discussion. A bare
+“yes” cannot start that request. Contact confirmations remain separate.
+
+The knowledge model can use a short excerpt of the previous approved answer
+to resolve references such as “those”. Its facts still come from the current
+retrieval. A generated answer is never used as evidence for another one.
+
+The streaming recognizer can start the same high-accuracy local contact
+decoder during quiet audio. It keeps the original end-of-speech thresholds
+and withholds the result until the pause is complete. Further speech, a
+nonquiet frame or a stream reset discards the candidate. A failed or empty
+candidate falls back to full audio. Only one optional decode may run at a
+time across all calls. The diagnostic event `stt_overlap` records the stage
+and outcome without duplicating personal details.

@@ -90,6 +90,11 @@ def address_answer(value: str) -> str:
     match = re.match(r"(?:(?:zero|one|two|three|four|five|six|seven|eight|nine)[ ,]+)+", text, re.I)
     if match:
         text = "".join(words[word.lower()] for word in re.findall(r"[a-z]+", match[0], re.I)) + " " + text[match.end():]
+    # Telephone ASR also renders a spelled house number as "1, 2, 3, Main"
+    # or "1-2-3 Main". Leave ranges, unit numbers and numbered streets intact.
+    digits = re.match(r"^(\d(?:\s*[,-]\s*\d){2,6}),?\s+(?=[A-Za-z])", text)
+    if digits:
+        text = re.sub(r"\D", "", digits[1]) + " " + text[digits.end():]
     return text
 
 
@@ -288,7 +293,16 @@ def detect_flood_emergency(value: Any, *, context: str = "") -> bool:
     ):
         return False
     if re.match(r"^(?:is|was|did|are|were|could|should|what|why|how)\b", text) and not re.search(r"\b(?:my|our)\b", text):
-        return False
+        # A lead-time question can be followed by a separate present-tense
+        # report. Require the actual report, not a question about flood work.
+        report = re.search(
+            r"\b(?:estimate|inspection|consultation)(?:\s*\?\s+|\s+(?=the ))"
+            r"(?:the )?(?:(?:basement )?water is (?:rising|pouring in|coming in|spreading)|"
+            r"(?:basement|house|building) is flooding)(?: fast| right now| here)?[.!]*$",
+            clean(value, 4000), re.I,
+        )
+        if not report:
+            return False
     if re.search(r"\b(?:no water|water (?:is not|isn t|isn t still)|not (?:still|currently|actively))\b", text):
         return False
     inactive = r"\b(?:not (?:an emergency|flooding|rising|actively leaking)|no (?:flooding|active leak)|water (?:is off|shut off|has stopped|stopped)|(?:leak|flooding) (?:has stopped|stopped)|shut (?:the )?water off|already contained|is contained|has been contained|stopped coming in|no longer (?:rising|flooding|coming in)|it (?:has stopped|stopped)|only (?:damp|dampness))\b"

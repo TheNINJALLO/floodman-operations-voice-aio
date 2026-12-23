@@ -21,6 +21,10 @@ from app.stt import LocalSTT
 from app.tel_agent_runtime import TelAgentTranscriptTurn
 
 
+def _contact_stage(stage: str) -> bool:
+    return stage.removeprefix("confirm_") in {"name", "last_name", "phone", "address", "email"}
+
+
 def endpoint_ms(settings: Settings, stage: str, text: str = "") -> int:
     if stage == "email":
         result = settings.email_endpoint_silence_ms
@@ -72,6 +76,24 @@ class StreamingLocalSTT:
         self._start_lock = asyncio.Lock()
         self._decode_lock = asyncio.Lock()
         self._conversation_recovery: asyncio.Task[str] | None = None
+        self._contact_worker: asyncio.Task[str] | None = None
+
+    def _prepare_contact(self, pcm: bytes) -> asyncio.Task[str] | None:
+        """Start at most one optional local decode across all calls, never queue one."""
+        if self._contact_worker is not None:
+            return None
+        task = asyncio.create_task(self.fallback.transcribe(pcm, 8000, contact=True))
+        self._contact_worker = task
+
+        def release(done: asyncio.Task[str]) -> None:
+            # A discarded faster-whisper worker can still finish in its thread.
+            # Observe its exception without retaining audio or text on the service.
+            if not done.cancelled():
+                done.exception()
+            self._contact_worker = None
+
+        task.add_done_callback(release)
+        return task
 
     async def _recover_conversation(self, text: str, pcm: bytes, stage: str) -> str:
         """Use the existing local decoder without allowing slow work to queue."""
@@ -146,18 +168,30 @@ class StreamingLocalSTT:
         stage = "issue"
         last_speech_at = None
         previous_text = ""
+        early: asyncio.Task[str] | None = None
+        attempted = False
 
         async def finish() -> TelAgentTranscriptTurn | None:
             async with self._decode_lock:
                 text = await asyncio.to_thread(self._decode, stream, final=True)
             if voiced_ms < min(80, self.settings.minimum_speech_ms):
                 return None
-            contact = stage.removeprefix("confirm_") in {"name", "last_name", "phone", "address", "email"}
+            contact = _contact_stage(stage)
             # Contact values retain the established higher-accuracy decoder.
             # Streaming partials are for turn timing, never verified facts.
             if self.settings.sherpa_whisper_fallback and contact:
                 emit_current("stt_fallback", reason="local_whisper_contact")
-                text = await self.fallback.transcribe(bytes(buffer), 8000, contact=contact)
+                candidate = ""
+                if early is not None and not early.cancelled():
+                    try:
+                        candidate = await asyncio.shield(early)
+                    except Exception:
+                        emit_current("stt_overlap", stage=stage, outcome="retry")
+                if candidate.strip():
+                    text = candidate
+                    emit_current("stt_overlap", stage=stage, outcome="used")
+                else:
+                    text = await self.fallback.transcribe(bytes(buffer), 8000, contact=True)
             elif self.settings.sherpa_whisper_fallback and (not text or (stage in {
                 "issue", "service_detail", "affected_area", "timing_summary", "source_summary",
                 "water_condition", "anything_else", "additional_message",
@@ -175,19 +209,27 @@ class StreamingLocalSTT:
                 voiced_ms = silence_ms = elapsed_ms = idle_ms = 0
                 active = False
                 previous_text = ""
+                early, attempted = None, False
                 gate.reset()
                 activity.reset_requested = False
             if len(frame) % 2:
                 raise ValueError("Local recognizer requires complete PCM16 samples")
             duration = len(frame) / 16
             probability = gate.probability(frame)
-            voiced = probability is not None and probability >= self.settings.silero_threshold and rms(frame) >= max(80, min(1500, activity.background_energy * 1.5))
+            energy = rms(frame)
+            voiced = probability is not None and probability >= self.settings.silero_threshold and energy >= max(80, min(1500, activity.background_energy * 1.5))
+            # Even a short sound below the VAD threshold invalidates a readback.
+            # Never let an earlier fragment survive a correction or spelling pause.
+            if early is not None and energy >= 80:
+                emit_current("stt_overlap", stage=stage, outcome="discarded")
+                early = None
             async with self._decode_lock:
                 text = await asyncio.to_thread(self._decode, stream, frame)
             if text and text != previous_text:
                 emit_current("stt_partial", chars=len(text), stage=get_stage())
                 previous_text = text
             if voiced:
+                attempted = False
                 activity.voiced()
                 if not active:
                     stage = get_stage()
@@ -201,8 +243,16 @@ class StreamingLocalSTT:
             if active:
                 elapsed_ms += duration
                 buffer.extend(frame)
-                ended = silence_ms >= endpoint_ms(self.settings, stage, text)
+                endpoint = endpoint_ms(self.settings, stage, text)
+                ended = silence_ms >= endpoint
                 limited = elapsed_ms >= self.settings.maximum_utterance_seconds * 1000
+                # Overlap high-accuracy recognition with quiet time. Keep listening
+                # until the original endpoint, even when the result is ready.
+                if (not attempted and not ended and not limited and self.settings.sherpa_whisper_fallback
+                        and _contact_stage(stage) and voiced_ms >= min(80, self.settings.minimum_speech_ms)
+                        and silence_ms >= (400 if stage == "email" else 180) and energy < 80):
+                    attempted = True
+                    early = self._prepare_contact(bytes(buffer))
                 if ended or limited:
                     activity.decoding = True
                     try:
@@ -216,6 +266,7 @@ class StreamingLocalSTT:
                     voiced_ms = silence_ms = elapsed_ms = idle_ms = 0
                     active = False
                     previous_text = ""
+                    early, attempted = None, False
             else:
                 # Preserve a short onset for the optional contact decoder.
                 buffer.extend(frame)

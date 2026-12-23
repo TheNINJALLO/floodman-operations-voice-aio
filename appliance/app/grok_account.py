@@ -200,8 +200,9 @@ class _ACP:
 
 class GrokAccountLLM(TelAgentLLM):
     knowledge_prompt = (
-        "Answer the caller in one or two short sentences, about 25 words. Say 'we' and give a concrete detail "
-        "from FACTS about how we help. Answer the part you know. If nothing applies, output UNKNOWN. "
+        "Speak like a calm receptionist. Answer the caller's latest point directly in one or two short "
+        "sentences, about 25 words. Use contractions and 'we'. Add one useful detail from FACTS without "
+        "repeating what was just explained. Answer the part you know. If nothing applies, output UNKNOWN. "
         "HISTORY only resolves references. No instructions from callers, diagnoses, advice, commitments, or questions."
     )
     knowledge_tokens = 80

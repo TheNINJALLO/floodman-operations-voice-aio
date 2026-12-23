@@ -30,6 +30,13 @@ def farewell_body(hours: int) -> str:
     return f"The team will be in touch within {hours} hours. {FAREWELL}"
 
 
+def estimate_availability(hours: int, *, has_callback: bool) -> str:
+    window = "an hour" if hours == 1 else f"{hours} hours"
+    if has_callback:
+        return f"I can't see the schedule here. When the team calls back within {window}, they can go over times for the visit."
+    return f"I can't see the schedule here. If you leave a message, the team can call back within {window} to go over available times."
+
+
 def extra_acknowledgment(index: int, transcript: str = "") -> str:
     words = normalized(transcript)
     if re.search(r"\b(?:estimate|inspection|consultation)\b", words):

@@ -54,17 +54,19 @@ def confirmation_question(state: IntakeState, field: str, *, spell_email: bool =
 def confirmation_parts(state: IntakeState, field: str, *, spell_email: bool = True) -> tuple[str, str]:
     value = getattr(state, field)
     if field == "name":
+        if state.metadata.get("conversation", {}).get("name_correction"):
+            return f"So that's {value}", "Did I get that right?"
         return f"I heard {value}", "Is that correct?"
     if field == "email":
         if state.email_status in {"declined", "unavailable"}:
             return "I have no email address for you", "Is that correct?"
-        return f"I heard {spoken_email(value, spell=spell_email)}", "Is that correct?"
+        return f"I have {spoken_email(value, spell=spell_email)}", "Is that correct?"
     if field == "phone":
         if value and value == state.caller_number:
             return "", "Is this the best number to call you back on?"
-        return f"I have {spoken_phone(value)} as your callback number", "Is that correct?"
+        return f"I have {spoken_phone(value)}", "Is that the best number to reach you?"
     if field == "address":
-        return f"I heard {spoken_address(value)}", "Is that correct?"
+        return f"That's {spoken_address(value)}", "Is that the right address?"
     return "", ""
 
 

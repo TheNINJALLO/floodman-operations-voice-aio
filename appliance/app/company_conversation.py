@@ -14,6 +14,13 @@ def estimate_inquiry(text: str) -> bool:
     """
     words = normalized(text)
     topic = r"(?:estimates?|inspections?|consultations?)"
+    # An indirect request can arrive with a false start and "do" heard as "to".
+    # Require the offer and its object together, excluding requests to book.
+    if re.search(
+        rf"\b(?:if|whether) you(?: guys| folks| gets| guise)? (?:also |still )?(?:do|to|offer|give|provide) "
+        rf"(?:free )?{topic}(?: for (?:that|this|those|it))?$", words,
+    ):
+        return True
     return bool(re.fullmatch(rf"(?:free |pre )?{topic}", words) or re.search(
         rf"\bhow much (?:do|would|will) you charge (?:to (?:do|perform)|for) (?:(?:a|an|the) )?{topic}\b", words) or re.search(
         rf"\b(?:do|offer|provide|give)(?: (?:you|you guys|you guise|floodman))?"
@@ -22,6 +29,38 @@ def estimate_inquiry(text: str) -> bool:
         rf"\b(?:do|would|will) you charge(?: (?:me|us|anything))? for (?:(?:a|an|the) )?{topic}\b|"
         rf"\bis there (?:a )?(?:charge|fee) for (?:(?:a|an|the) )?{topic}\b|"
         rf"\b(?:does|do|would|will) (?:(?:a|an|the|your) )?{topic} cost\b", words))
+
+
+def estimate_wait(text: str, *, followup: bool = False) -> bool:
+    """Distinguish waiting for a visit from visit duration or a booking request."""
+    words = normalized(text)
+    if followup and re.fullmatch(
+        r"(?:(?:so|and|okay|well|oh) )*(?:how soon|how far out|how long (?:is )?the wait|"
+        r"when (?:can|could|would) (?:you|they|someone) (?:come out|come by|get here|be here)|"
+        r"how soon (?:can|could) (?:i|we) get one)", words,
+    ):
+        return True
+    if not re.search(r"\b(?:estimates?|inspections?|consultations?)\b", words):
+        return False
+    if re.search(r"\b(?:valid|good for|lasts?|expire|price|cost|charge|how much|reschedule|cancel|"
+                 r"appointment i|my appointment|on site|on the phone|repair takes?)\b", words):
+        return False
+    return bool(re.search(
+        r"\b(?:how (?:soon|far out|far in advance)|what s the wait|what is the wait|"
+        r"how long (?:is the wait|do (?:i|we) (?:have to )?wait)|"
+        r"(?:how long|when|how many days)\b.{0,80}\b(?:to get|until|before|get|come out|come by|"
+        r"send someone|available|availability|schedule|book))\b", words))
+
+
+def estimate_request_followup(text: str) -> bool:
+    """An explicit request referring to the last estimate offer, never just 'yes'."""
+    return bool(re.fullmatch(
+        r"(?:(?:ok|okay|and|yes|yeah|thanks|please|well|so) )*"
+        r"(?:i (?:d like|would like|want|need)|(?:can|could) (?:i|we) (?:get|request|have)|"
+        r"please (?:arrange|request)|(?:can|could) you (?:arrange|set up)) "
+        r"(?:one|an estimate|an inspection)(?: for me| for us)?(?: please| thanks)?",
+        normalized(text),
+    ))
 
 
 def question_words(text: str) -> bool:
@@ -95,14 +134,18 @@ def supportive_opening(text: str) -> str:
     return ""
 
 
-def context_summary(dialogue: dict, description: str) -> str:
-    # Last question plus topic resolves references without resending an entire
-    # generated answer on the CPU prompt path. Full history remains in memory.
+def context_summary(dialogue: dict, description: str, *, approved_reply: str = "") -> str:
+    # Keep references like "those" tied to what the caller just heard. Only a
+    # caller-independent, currently approved answer is supplied by the planner.
     turns = dialogue.get("turns", [])[-1:]
-    concern = f"Concern: {description[:120]}. " if description else ""
-    return (concern + f"Topic: {dialogue.get('topic', '')}. " + " ".join(
-        f"Previous question: {turn['question'][:150]}" for turn in turns
-    ))[:400]
+    parts = [f"Topic: {dialogue.get('topic', '')}."]
+    if turns:
+        parts.append(f"Previous question: {turns[0]['question'][:100]}")
+        if approved_reply:
+            parts.append(f"Just explained: {approved_reply[:170]}")
+    if description:
+        parts.append(f"Concern: {description[:120]}.")
+    return " ".join(parts)[:400]
 
 
 def remember(dialogue: dict, question: str, answer: str, topic: str = "") -> None:

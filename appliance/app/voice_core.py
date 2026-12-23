@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from app.business import BusinessDirectory
 from app.config import Settings
-from app.call_style import GREETING, INTRODUCTION, IDENTITY, FAREWELL, farewell_body, extra_acknowledgment
+from app.call_style import GREETING, INTRODUCTION, IDENTITY, FAREWELL, estimate_availability, farewell_body, extra_acknowledgment
 from app import company_conversation as company
 from app.call_diagnostics import emit_current
 from app.conversation import (
@@ -142,6 +142,14 @@ class VoiceCore:
             add(collection_question(IntakeState(call_uuid="warm", stage="timing_summary", service_key=service_key)))
         add("I can pass that along. May I have your first and last name, please?")
         add("Is that correct?")
+        add("Did I get that right?")
+        add("Is that the right address?")
+        add("Is that the best number to reach you?")
+        add("Thanks for confirming. What's the full service address?")
+        add("And what's the best email for you?")
+        add("Could you say your full name again?")
+        for confirmed in (False, True):
+            add(estimate_availability(self.settings.callback_sla_hours, has_callback=confirmed))
         add("Is this the best number to call you back on?")
         add("Sorry, I cut you off.")
         add("I only caught part of that email. Please continue from where you left off, including at and the domain.")
@@ -343,7 +351,12 @@ class VoiceCore:
             if not info.get("contact_started"):
                 prefix += "I can pass that along. "
                 info["contact_started"] = True
-            return self._planned(session, prefix + collection_question(state))
+            question = collection_question(state)
+            if not prefix and field == "address" and state.confirmations.get("phone") == state.phone and state.phone:
+                prefix = "Thanks for confirming. "
+            if not prefix and field == "email" and state.confirmations.get("address") == state.address and state.address:
+                question = "And what's the best email for you?"
+            return self._planned(session, prefix + question)
         state.stage = "anything_else"
         if info.get("wrapup_asked"):
             return self._acknowledge_extra(session)
@@ -585,6 +598,17 @@ class VoiceCore:
             return self._planned(session, "You're welcome.")
         bank = self.knowledge.prepared_answers
         previous_id = dialogue.pop("faq_id", "")
+        after_estimate = dialogue.pop("estimate_followup", False)
+        wait_question = company.estimate_wait(transcript, followup=after_estimate)
+        if after_estimate and company.estimate_request_followup(transcript):
+            state.description = clean(f"{state.description} Caller requested an estimate.", 4000)
+            if state.stage == "issue":
+                info["asked"].append("service_detail")
+                state.stage = "service_detail"
+                return self._planned(session, "Of course. What would you like us to take a look at?")
+            # Keep an existing intake in place. A request for an estimate can
+            # never confirm a pending contact or authorize an appointment.
+            return self._planned(session, "I'll include the request for an estimate in your message.")
         town_retry = dialogue.pop("town_retry", False)
         prepared = bank.match(transcript, topic=dialogue.get("topic", ""), description=state.description,
                               previous_id=previous_id)
@@ -596,7 +620,7 @@ class VoiceCore:
                                  and not closing_finished(transcript) and not unfinished_turn(transcript)),
         )
         area_answer = coverage.message if coverage else ""
-        question_like = bool(prepared or area_answer) or self._question_like(transcript) or company.is_question(transcript, has_topic=bool(dialogue))
+        question_like = bool(prepared or area_answer or wait_question) or self._question_like(transcript) or company.is_question(transcript, has_topic=bool(dialogue))
         if contact_side_detail(transcript, state.stage) and not question_like and not normalize_confirmation(transcript):
             # A caller can continue their story while a contact question is
             # pending. Their words are notes, never a guessed contact value.
@@ -656,7 +680,7 @@ class VoiceCore:
             return self._planned(session, self._current_question(state) or "Go ahead, I'm listening.")
         before_contacts = tuple(getattr(state, field) for field in ("name", "phone", "address", "email"))
         question_like = question_like and not spelling_requested
-        intake_request = self._starts_intake(transcript) and bool(re.search(
+        intake_request = not wait_question and self._starts_intake(transcript) and bool(re.search(
             r"\b(?:i need|i want|i d like|i would like|please arrange|can i get|can you arrange|can i talk to (?:someone|somebody)|can i speak to (?:someone|somebody))\b", normalized(transcript)))
         if not question_like or intake_request:
             capture_volunteered(state, transcript, expected=state.stage)
@@ -687,6 +711,11 @@ class VoiceCore:
         service = classify_service(transcript)
         unsupported_question = service["service_status"] == "unsupported"
         answer = (prepared.answer if prepared else area_answer) if eligible else ""
+        if eligible and wait_question and not unsupported_question and not answer:
+            answer = estimate_availability(
+                self.settings.callback_sla_hours,
+                has_callback=bool(state.phone and state.confirmations.get("phone") == state.phone),
+            )
         if eligible and not answer and (unsupported_question or company.policy_question(transcript) or not company.needs_detail(transcript)):
             answer = self.business.direct_answer(transcript)
         if eligible and not answer:
@@ -703,7 +732,11 @@ class VoiceCore:
                 if contextual is not None:
                     new_topic = bool(service["service_key"])
                     recent = {} if new_topic else dialogue
-                    answer = await contextual(transcript, context, company.context_summary(recent, state.description))
+                    # Only carry forward an answer still present in the approved
+                    # library. Never feed a generated reply back as a company fact.
+                    last_answer = previous.answer if previous and not new_topic else ""
+                    history = company.context_summary(recent, state.description, approved_reply=last_answer)
+                    answer = await contextual(transcript, context, history)
                 else:
                     answer = await self.llm.answer(transcript, context)
                 source = {"xai-grok": "xai_model", "grok-account": "grok_account"}.get(
@@ -722,6 +755,10 @@ class VoiceCore:
             elif area_answer:
                 topic = "service_area"
             company.remember(dialogue, transcript, answer, topic)
+            if not unsupported_question and (wait_question or company.estimate_inquiry(transcript) or (
+                prepared and prepared.id == "company-free-inspection"
+            )):
+                dialogue["estimate_followup"] = True
             if coverage and coverage.status == "repeat_town":
                 dialogue["town_retry"] = True
             emit_current("company_answer", reason=source, stage=state.stage)
@@ -814,13 +851,14 @@ class VoiceCore:
                 state.confirmations["name"] = state.name
                 return await self._after_confirmation(session)
             if decision == "no":
+                info["name_correction"] = True
                 replacement = re.sub(r"^no[,\s]+(?:(?:it is|it's|my name is)\s+)?", "", transcript, flags=re.I)
                 if replacement != transcript and re.fullmatch(r"[A-Za-z][A-Za-z' -]{0,119}[.!]?", replacement) and not declined(replacement):
                     state.name = normalize_name(replacement)
                     return self._name_reply(session)
                 state.stage = "name"
                 state.name = ""
-                return self._assistant(session, "What's the correct name?")
+                return self._planned(session, "Could you say your full name again?")
             if declined(transcript):
                 info["declined"].append("name")
                 return self._next_reply(session)
