@@ -61,10 +61,27 @@ async def test_unlisted_town_after_invitation_is_not_intake_or_a_promise(core):
     session = core.create_session("unlisted")
     await core.process(session, "Do you guys service Northern Michigan?")
     reply = await core.process(session, "Detroit")
+    assert "repeat the town" in reply.text and session.state.stage == "issue"
+    reply = await core.process(session, "Detroit, Michigan")
     assert "check whether" in reply.text and session.state.stage == "issue"
     assert not session.state.description and not session.state.address
     await core.process(session, "Do you serve West Michigan?")
     assert (await core.process(session, "That's all")).end_call
+
+
+@pytest.mark.asyncio
+async def test_telephone_recognition_variants_and_unclear_town(core):
+    session = core.create_session("noisy-audio")
+    assert "Yes, we serve" in (await core.process(session, "DO YOU GUY SERVICE NORTHERN MICHIGAN")).text
+    reply = await core.process(session, "TVER")
+    assert "repeat the town" in reply.text and "Traverse" not in reply.text
+    assert "Yes, Traverse City" in (await core.process(session, "TRAVERS CITY MICHIGAN")).text
+    assert "basements" in (await core.process(session, "WHAT DO YOU GODS DO")).text
+    assert "basements" in (await core.process(session, "WHAT ARE YOU GODS DO")).text
+    core.business.cities.discard("traverse city")
+    assert "Yes" not in (await core.process(session, "Do you service Travers City?")).text
+    assert core.business.service_area("Travers City").status == "manual_confirmation"
+    assert not session.state.description and not session.state.address and session.state.stage == "issue"
 
 
 @pytest.mark.asyncio
@@ -180,6 +197,8 @@ async def test_account_has_room_for_specifics_and_discards_unsupported_answers(c
 
 def test_region_questions_skip_slow_second_decode_without_changing_water_or_contacts():
     assert not needs_conversation_recovery("issue", "do you guys service northern michigan")
+    assert not needs_conversation_recovery("issue", "WHAT DO YOU GUYS DO")
+    assert not needs_conversation_recovery("issue", "TRAVERS CITY MICHIGAN")
     assert needs_conversation_recovery("issue", "do you guys do efforts")
     assert needs_conversation_recovery("water_condition", "still coming in in Northern Michigan")
     assert needs_conversation_recovery("issue", "my address is in Northern Michigan")

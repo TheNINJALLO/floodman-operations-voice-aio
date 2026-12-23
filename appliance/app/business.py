@@ -72,7 +72,8 @@ class BusinessDirectory:
             return ServiceAreaResult("published", city, f"{city} is in Floodman's published service area. Final property and project eligibility still needs confirmation.")
         return ServiceAreaResult("manual_confirmation", "", "That location is not in my approved city list yet. I will include the full address so the team can confirm service availability.")
 
-    def coverage_answer(self, query: str, *, following_area: bool = False, allow_bare_city: bool = False) -> str:
+    def coverage_lookup(self, query: str, *, following_area: bool = False, allow_bare_city: bool = False,
+                        retry: bool = False) -> ServiceAreaResult | None:
         """Check explicit town questions against the live list, never a substring or model guess."""
         words = wording(query)
         match = re.fullmatch(
@@ -84,31 +85,39 @@ class BusinessDirectory:
             if not match and allow_bare_city:
                 match = re.fullmatch(r"(?:i m in|i live in|we re in|it s in|the town is) (.+)", words)
         if not match and not (following_area and allow_bare_city):
-            return ""
+            return None
         place = match[1] if match else words
         place = re.sub(r"^(?:the (?:town|city) of )", "", place)
         place = re.sub(r" (?:too|as well)$", "", place)
         place = re.sub(r" (?:mi|michigan)$", "", place)
         city = next((item for item in self.cities if normalized(item) == place), "")
+        # Short phone clips can drop the silent e. This applies to spoken
+        # lookups only and still requires the canonical city on the live list.
+        if not city and place == "travers city" and "traverse city" in self.cities:
+            city = "traverse city"
         if city:
-            return f"Yes, {city.title()} is in our published service area. We can check the address and the work you need from there."
+            return ServiceAreaResult("published", city.title(),
+                                     f"Yes, {city.title()} is in our published service area. We can check the address and the work you need from there.")
         # "Do you service sump pumps?" and "Do you cover the cost?" aren't
         # locations. Only offer a manual check for a place-like response.
         if not match and (not re.fullmatch(r"[a-z]{3,}(?: [a-z]{3,})?", place) or re.search(
             r"\b(?:sorry|hello|hey|bye|goodbye|thanks|thank|more|nothing|okay|yeah|yes|nope|help|repeat|again|"
             r"question|where|what|how|why|when|call|need|leak|leaks|wet|damp|seepage|cracks?|urgent|emergency)\b", place
         )):
-            return ""
+            return None
         if policy_question(place) or classify_service(place)["service_key"]:
-            return ""
+            return None
         if re.search(r"\b(?:damage|homes?|businesses|commercial|properties|rentals?|water|basements?|pumps?|"
                      r"foundations?|estimates?|inspections?|area|appointments?|work|house|job|emergencies|repairs?|"
                      r"it|that|this|you|me|my|our|northern|western|michigan|any|after|today|tomorrow|now|weekends?|"
                      r"time|evenings?|financing|an|a|the|all|no|not)\b", place):
-            return ""
+            return None
         if re.fullmatch(r"[a-z]+(?: [a-z]+){0,3}", place):
-            return "I don't see that location on our service list. I can take the address so we can check whether we cover it."
-        return ""
+            if not match and not retry and not re.search(r" (?:michigan|mi)$", words):
+                return ServiceAreaResult("repeat_town", "", "I didn't catch a town on our service list. Could you repeat the town and state?")
+            return ServiceAreaResult("manual_confirmation", "",
+                                     "I don't see that location on our service list. I can take the address so we can check whether we cover it.")
+        return None
 
     def direct_answer(self, query: str) -> str:
         text = normalized(query)
@@ -126,8 +135,8 @@ class BusinessDirectory:
             return "Your insurer decides what your policy covers. For billing or paperwork, I can take a message about your particular job."
         if any(term in text for term in ("open 24", "after hours", "emergency", "24 7")):
             return "You can call us day or night for urgent water damage. I can't promise an arrival time."
-        if area := self.coverage_answer(query):
-            return area
+        if area := self.coverage_lookup(query):
+            return area.message
         for key, aliases in SUPPORTED_ALIASES.items():
             if any(phrase_match(text, phrase) for phrase in aliases):
                 return f"We help with {SERVICE_NAMES[key]}. We offer a free inspection to look at what's happening and talk through your options."

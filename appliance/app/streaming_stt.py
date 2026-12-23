@@ -12,6 +12,7 @@ from app.call_diagnostics import emit_current
 from app.config import Settings
 from app.conversation import closing_finished, gratitude, hold_requested, unfinished_turn
 from app.intake import normalized
+from app.prepared_answers import wording
 from app.local_trial_assets import verify_speech_assets
 from app.audio import rms
 from app.speech_activity import SpeechActivity
@@ -49,7 +50,9 @@ def needs_conversation_recovery(stage: str, text: str) -> bool:
         return True  # Accurate negation matters to the existing urgency rules.
     if re.search(r"\bmy (?:email|address|phone|number)\b|@", text, re.I):
         return True
-    if re.search(r"\b(?:northern michigan|west michigan|grand rapids|traverse city|service area|what services|"
+    if wording(text) == "what do you do":
+        return False
+    if re.search(r"\b(?:northern michigan|west michigan|grand rapids|traverse? city|service area|what services|"
                  r"water ?proofing|encapsulation|remediation)\b", words):
         return False
     known = r"\b(?:mold|mould|water|damp|leak|leaking|flood|flooding|basement|crawl ?space|foundation|sump|drain|crack|bathroom|kitchen|bedroom|garage|wall|walls|floor|floors|ceiling|moisture|humidity|estimates?|inspections?|consultations?|cost|price|pricing|warranty|insurance|commercial|business|years|door|entrance|gate|dog|callback|lunch|morning|afternoon|evening|yesterday|today|week|weeks|month|months|rain|worried|scared|stressed)\b"

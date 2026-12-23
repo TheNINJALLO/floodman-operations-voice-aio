@@ -585,15 +585,17 @@ class VoiceCore:
             return self._planned(session, "You're welcome.")
         bank = self.knowledge.prepared_answers
         previous_id = dialogue.pop("faq_id", "")
+        town_retry = dialogue.pop("town_retry", False)
         prepared = bank.match(transcript, topic=dialogue.get("topic", ""), description=state.description,
                               previous_id=previous_id)
         previous = bank.by_id.get(previous_id)
         invited_town = previous and bank.topic_for(previous) == "service_area"
-        area_answer = "" if prepared else self.business.coverage_answer(
-            transcript, following_area=dialogue.get("topic") == "service_area",
-            allow_bare_city=bool(invited_town and state.stage == "issue" and not state.description
+        coverage = None if prepared else self.business.coverage_lookup(
+            transcript, following_area=dialogue.get("topic") == "service_area", retry=town_retry,
+            allow_bare_city=bool((invited_town or town_retry) and state.stage == "issue" and not state.description
                                  and not closing_finished(transcript) and not unfinished_turn(transcript)),
         )
+        area_answer = coverage.message if coverage else ""
         question_like = bool(prepared or area_answer) or self._question_like(transcript) or company.is_question(transcript, has_topic=bool(dialogue))
         if contact_side_detail(transcript, state.stage) and not question_like and not normalize_confirmation(transcript):
             # A caller can continue their story while a contact question is
@@ -717,6 +719,8 @@ class VoiceCore:
             elif area_answer:
                 topic = "service_area"
             company.remember(dialogue, transcript, answer, topic)
+            if coverage and coverage.status == "repeat_town":
+                dialogue["town_retry"] = True
             emit_current("company_answer", reason=source, stage=state.stage)
             if prepared:
                 dialogue["faq_id"] = prepared.id

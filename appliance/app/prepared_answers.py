@@ -28,7 +28,7 @@ def source_digest(body: str) -> str:
 def wording(text: str) -> str:
     """Allow social framing and spelling variants, retaining meaning and negation."""
     words = normalized(text)
-    words = re.sub(r"\byou (?:guys|guise)\b|\by all\b", "you", words)
+    words = re.sub(r"\byou (?:guys?|guise|folks)\b|\by all\b", "you", words)
     words = re.sub(r"\bmould\b", "mold", words)
     words = re.sub(r"\bcrawlspace\b", "crawl space", words)
     words = re.sub(r"^(?:(?:oh|well|um|uh|hey|hello|hi|okay|ok|so|and|also|but|please|thanks|thank you) )+", "", words)
@@ -41,7 +41,7 @@ def wording(text: str) -> str:
     words = re.sub(r"\bwater proofing\b", "waterproofing", words)
     words = re.sub(r" (?:please|thanks|thank you)$", "", words)
     # A spoken introduction often leaves an indirect question behind.
-    if re.fullmatch(r"(?:tell me )?what (?:(?:all|exactly) )?(?:do )?you (?:actually |exactly |all )?do(?: exactly)?", words):
+    if re.fullmatch(r"(?:tell me )?what (?:(?:all|exactly) )?(?:(?:do|are) )?you (?:actually |exactly |all |gods )?do(?: exactly)?", words):
         return "what do you do"
     if re.fullmatch(r"(?:tell me )?what (?:kind of |type of )?services (?:do )?you (?:do|provide|offer|have)", words):
         return "what services do you offer"
