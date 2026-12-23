@@ -51,11 +51,35 @@ def search_query(text: str, dialogue: dict, description: str = "") -> str:
 
 
 def needs_detail(text: str) -> bool:
-    return bool(re.match(r"^(?:how|why|explain|tell me|what happens|what does|what is|what s|what about|and what about)\b", normalized(text)) or re.search(r"\b(?:compare|difference|versus)\b", normalized(text)))
+    return bool(re.search(
+        r"\b(?:how|why|explain|tell me|what happens|what does|what is|what s|what about|compare|difference|"
+        r"versus|involve|process|include|which|cause|always|never|prevent|safe|health|cure|toxic)\b", normalized(text)))
 
 
 def policy_question(text: str) -> bool:
     return bool(re.search(r"\b(?:cost|price|pricing|free|charge|charges|estimate|warranty|guarantee|insurance|deductible|billing|coverage|hours|open|emergency|serve|service area|come to)\b", normalized(text)))
+
+
+def missing_answer(text: str) -> str:
+    """Ask for a clearer service name without guessing what the caller said."""
+    words = normalized(text)
+    if not policy_question(text) and re.search(r"\b(?:do|can|could) you (?:guys |guise )?(?:do|handle|work on|help with|take care of)\b", words):
+        return "Sorry, I missed the kind of work you meant. What's going on at the property?"
+    if re.search(r"\b(?:office hours|open|close|closed)\b", words):
+        return "I don't have the regular office hours here. You can call any time for urgent water damage."
+    return "I don't have that detail handy. I can take a message if you'd like."
+
+
+def incoming_water(text: str) -> bool:
+    return bool(re.search(r"\bwater (?:(?:that s|that is|s|is) )?(?:coming|getting|leaking|seeping) (?:in|into)\b", normalized(text)))
+
+
+def process_question(text: str) -> bool:
+    words = normalized(text)
+    return bool(not policy_question(text) and re.search(
+        r"\b(?:process|involve|what happens|what do you do|how (?:do you|does|would you)|walk me through)\b", words
+    ) and not re.search(r"\b(?:how long|how much|safe|danger|health|cure|guaranteed|always|never|prevent|"
+                         r"medical|asthma|price|duration|financing|appointment|specific|toxic|test|testing)\b", words))
 
 
 def supportive_opening(text: str) -> str:
@@ -87,6 +111,6 @@ def safe_answer(text: str) -> bool:
     words = normalized(text)
     return bool(text.strip() and len(text) < 1000 and not re.search(
         r"\b(?:i ve|i have|we ve|we have|i just|we just) (?:booked|scheduled|transferred|charged|verified|cancelled)|"
-        r"\b(?:i can|we can|i will|we will|let me) (?:book|schedule|transfer|verify|charge|cancel)\b|"
+        r"\b(?:i can|we can|i will|we will|i ll|we ll|let me) (?:book|schedule|transfer|verify|charge|cancel)\b|"
         r"\b(?:your appointment is|you are verified|your account is verified|guaranteed arrival|will arrive in|will be there in)\b", words
     ) and not re.search(r"\$\s*\w|\bdollars\b", text, re.I))

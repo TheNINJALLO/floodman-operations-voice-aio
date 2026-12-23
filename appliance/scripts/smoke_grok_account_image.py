@@ -77,7 +77,11 @@ def main(*, initialize_agent: bool = False) -> int:
     assert child_env["GROK_HOME"] == str(settings.grok_account_home.resolve())
     _, home, work = account_paths(settings)
     assert home.is_relative_to(data) and work.is_relative_to(data)
-    assert len(runtime.knowledge.prepared_answers.entries) == 36
+    answers = runtime.knowledge.prepared_answers
+    assert len(answers.entries) >= 45 and not answers.invalid_entries
+    assert answers.match("Do you guys service Northern Michigan?").id == "company-northern-michigan"
+    assert answers.match("What about mold removal?").id == "mold-process"
+    assert runtime.llm.knowledge_tokens >= 64
 
     helper_path = source_root / "scripts/grok_account.py"
     spec = importlib.util.spec_from_file_location("grok_account_image_helper", helper_path)

@@ -6,6 +6,7 @@ from typing import Any
 
 from app.intake import address_answer, clean, classify_property_context, normalize_email, normalize_name, normalize_phone, normalized
 from app.models import IntakeState
+from app.company_conversation import incoming_water
 
 DETAIL_STAGES = {"affected_area", "timing_summary", "source_summary", "safety_summary", "water_condition", "service_detail"}
 CONTACT_FIELDS = ("name", "phone", "address", "email")
@@ -218,11 +219,13 @@ def detail_stage(state: IntakeState) -> str:
     asked = info["asked"]
     water_related = state.service_key in {"water_damage_restoration", "basement_waterproofing", "crawl_space_encapsulation", "sump_pump_and_drainage"} or bool(re.search(r"\b(water|damp|humidity|moisture|leak)\b", normalized(state.description)))
     candidates = []
+    if incoming_water(state.description) and not info.get("water_condition"):
+        candidates.append("water_condition")
     if not state.service_key and not state.affected_area:
         candidates.append("service_detail")
     if not state.affected_area:
         candidates.append("affected_area")
-    if water_related and not info.get("water_condition"):
+    if water_related and not info.get("water_condition") and "water_condition" not in candidates:
         candidates.append("water_condition")
     if not state.timing_summary:
         candidates.append("timing_summary")

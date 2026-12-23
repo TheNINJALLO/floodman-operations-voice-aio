@@ -7,8 +7,9 @@ from typing import Any
 
 import yaml
 
-from app.intake import SUPPORTED_ALIASES, UNSUPPORTED_ALIASES, normalized, phrase_match
-from app.company_conversation import estimate_inquiry
+from app.intake import SUPPORTED_ALIASES, UNSUPPORTED_ALIASES, classify_service, normalized, phrase_match
+from app.company_conversation import estimate_inquiry, policy_question
+from app.prepared_answers import wording
 
 SERVICE_NAMES = {
     "water_damage_restoration": "water-damage restoration",
@@ -71,29 +72,60 @@ class BusinessDirectory:
             return ServiceAreaResult("published", city, f"{city} is in Floodman's published service area. Final property and project eligibility still needs confirmation.")
         return ServiceAreaResult("manual_confirmation", "", "That location is not in my approved city list yet. I will include the full address so the team can confirm service availability.")
 
+    def coverage_answer(self, query: str, *, following_area: bool = False, allow_bare_city: bool = False) -> str:
+        """Check explicit town questions against the live list, never a substring or model guess."""
+        words = wording(query)
+        match = re.fullmatch(
+            r"(?:(?:do|can|will|would) you (?:serve|service|cover|work in|go to|come (?:out )?to|travel to)|"
+            r"are you available in|are you in) (.+)", words,
+        )
+        if not match and following_area:
+            match = re.fullmatch(r"what about (.+)", words)
+            if not match and allow_bare_city:
+                match = re.fullmatch(r"(?:i m in|i live in|we re in|it s in|the town is) (.+)", words)
+        if not match and not (following_area and allow_bare_city):
+            return ""
+        place = match[1] if match else words
+        place = re.sub(r"^(?:the (?:town|city) of )", "", place)
+        place = re.sub(r" (?:too|as well)$", "", place)
+        place = re.sub(r" (?:mi|michigan)$", "", place)
+        city = next((item for item in self.cities if normalized(item) == place), "")
+        if city:
+            return f"Yes, {city.title()} is in our published service area. We can check the address and the work you need from there."
+        # "Do you service sump pumps?" and "Do you cover the cost?" aren't
+        # locations. Only offer a manual check for a place-like response.
+        if not match or policy_question(place) or classify_service(place)["service_key"]:
+            return ""
+        if re.search(r"\b(?:damage|homes?|businesses|commercial|properties|rentals?|water|basements?|pumps?|"
+                     r"foundations?|estimates?|inspections?|area|appointments?|work|house|job|emergencies|repairs?|"
+                     r"it|that|this|you|me|my|our|northern|western|michigan|any|after|today|tomorrow|now|weekends?|"
+                     r"time|evenings?|financing|an|a|the|all|no|not)\b", place):
+            return ""
+        if re.fullmatch(r"[a-z]+(?: [a-z]+){0,3}", place):
+            return "I don't see that location on our service list. I can take the address so we can check whether we cover it."
+        return ""
+
     def direct_answer(self, query: str) -> str:
         text = normalized(query)
-        if any(term in text for term in ("what services", "what do you do", "kind of work", "services do you offer")):
-            return "We help with water-damage restoration, basement waterproofing, foundation repair, crawl-space encapsulation, mold remediation, and sump-pump and drainage services."
+        if re.fullmatch(r"what (?:services(?: do you (?:offer|provide))?|do you do|kind of work do you do)", wording(query)):
+            return "We handle water-damage restoration, basement waterproofing, and foundation repair. We also help with crawl spaces, mold remediation, sump pumps, and drainage."
         if estimate_inquiry(query) or any(term in text for term in (
             "free inspection", "inspection free", "free consultation", "free estimate", "estimate free",
         )):
-            return "We offer free inspections and consultations. The team can look at what's happening with you; recommendations and pricing depend on the property and work needed."
-        if any(term in text for term in ("how much", "price", "cost", "estimate over the phone")):
-            return "Pricing depends on what's causing it, how much is affected, access, and what the inspection finds. The team can talk you through the options after taking a look."
+            return "Yes, we offer free inspections and consultations. Recommendations and pricing depend on what we find at your property."
+        if re.search(r"\b(?:how much|prices?|costs?|pricing|estimate over the phone)\b", text):
+            return "The price depends on what's causing the problem, how much is affected, and how easy it is to reach. We offer free inspections to figure that out."
         if any(term in text for term in ("warranty", "guarantee")):
-            return "Warranty coverage depends on the system and your agreement. The team can review the details with you so you know what applies."
+            return "Coverage depends on the system and your written agreement. I can take a message about the terms you'd like reviewed."
         if any(term in text for term in ("insurance", "direct billing", "deductible")):
-            return "Floodman can document work when applicable, but coverage and claim decisions belong to the insurer. The team can confirm billing or documentation options for the specific job."
+            return "Your insurer decides what your policy covers. For billing or paperwork, I can take a message about your particular job."
         if any(term in text for term in ("open 24", "after hours", "emergency", "24 7")):
-            return "You can reach us for emergency water intake around the clock. The team will need to confirm response timing for your situation."
-        if "serve" in text or "service area" in text or "come to" in text:
-            result = self.service_area(query)
-            if result.status == "published":
-                return result.message
+            return "You can call us day or night for urgent water damage. I can't promise an arrival time."
+        if area := self.coverage_answer(query):
+            return area
         for key, aliases in SUPPORTED_ALIASES.items():
             if any(phrase_match(text, phrase) for phrase in aliases):
-                return f"Yes, we help with {SERVICE_NAMES[key]}. The team can take a look and explain what would make sense for your property."
+                return f"We help with {SERVICE_NAMES[key]}. We offer a free inspection to look at what's happening and talk through your options."
         for aliases in UNSUPPORTED_ALIASES.values():
             if any(phrase_match(text, phrase) for phrase in aliases):
                 return "That is not a service Floodman advertises, but I can still collect the details and send them to the team for review."

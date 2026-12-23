@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from download_models import configure_runtime_cache
+from app.call_style import GREETING
 
 
 async def validate_intake_recovery(settings, output, recognized_turns, contact_text):
@@ -92,7 +93,7 @@ async def benchmark(output: Path, *, realtime=False, strict=False, contacts=Fals
               "realtime_input": realtime, "speech_cache_enabled": False, "carrier_calls": 0, "staff_messages": 0,
               "uses_customer_data": False, "cloud_ai_requests": 0, "speech_seed": 4271, "cases": []}
     cases = [
-        ("greeting", "issue", ("Hello, this is Avery, Floodman's digital assistant. How may I help you today?",), None),
+        ("greeting", "issue", (GREETING,), None),
         ("active-flood", "issue", ("Water is rising in my basement and I cannot stop the water.",), True),
         ("stopped-water", "issue", ("The water has stopped. My basement is just damp now.",), False),
         ("callback", "issue", ("Please ask Jim to call me after lunch.",), False),

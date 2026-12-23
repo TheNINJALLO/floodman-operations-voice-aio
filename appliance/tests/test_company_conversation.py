@@ -64,7 +64,7 @@ async def test_unknown_question_does_not_send_irrelevant_docs_to_model_or_become
     session.state.stage = "name"
     reply = await core.process(session, "What color are your trucks?")
     assert not model.calls and not session.state.name and session.state.stage == "name"
-    assert "team will need to confirm" in reply.text
+    assert "take a message" in reply.text and "team will need to confirm" not in reply.text
 
 
 def test_new_service_topic_does_not_inherit_previous_service():
@@ -186,7 +186,8 @@ async def test_missing_model_answer_keeps_a_company_question_out_of_intake_field
     session = core.create_session("company-fallback")
     reply = await core.process(session, text)
     assert session.state.stage == "issue" and not session.state.description and not session.state.name
-    assert "team will need to confirm" in reply.text
+    assert "team will need to confirm" not in reply.text
+    assert ("regular office hours" if "office" in text else "take a message") in reply.text
 
 
 @pytest.mark.asyncio

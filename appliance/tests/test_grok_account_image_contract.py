@@ -49,6 +49,9 @@ def test_overlay_copies_only_the_reviewed_runtime_payload(project_root):
     assert sources == {
         "app/audiosocket.py", "app/config.py", "app/learning.py", "app/main.py", "app/tel_agent_runtime.py",
         "app/voice_core.py", "app/grok.py", "app/grok_account.py", "app/grok_account_setup.py",
+        "app/business.py", "app/call_style.py", "app/company_conversation.py", "app/conversation.py",
+        "app/knowledge.py", "app/llm.py", "app/prepared_answers.py", "app/streaming_stt.py",
+        "knowledge/02-common-service-questions.md",
         "scripts/download_models.py", "scripts/entrypoint.sh", "scripts/preflight.py", "scripts/grok_account.py",
         "scripts/start-voice-control.sh", "scripts/smoke_grok_account_image.py",
         "supervisor/supervisord.conf", "templates/learning.html",

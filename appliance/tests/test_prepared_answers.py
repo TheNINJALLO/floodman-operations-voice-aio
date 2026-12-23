@@ -14,12 +14,13 @@ CASES = [(entry, question) for entry in BANK.entries for question in entry.quest
 
 
 def test_catalog_covers_every_service_and_all_entries_have_current_approved_sources():
-    assert len(BANK.entries) == 36 and BANK.invalid_entries == 0
+    assert len(BANK.entries) >= 45 and BANK.invalid_entries == 0
     assert {entry.service for entry in BANK.entries} == {
         "", "water_damage_restoration", "basement_waterproofing", "foundation_repair",
         "crawl_space_encapsulation", "mold_remediation", "sump_pump_and_drainage",
     }
-    assert len(CASES) >= 140
+    assert len(CASES) >= 290
+    assert all(len(matches) == 1 for matches in BANK.questions.values())
 
 
 @pytest.mark.parametrize("entry,question", CASES, ids=[f"{e.id}-{i}" for i, (e, _) in enumerate(CASES)])

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from app.prepared_answers import PreparedAnswers
+from app.prepared_answers import CATEGORIES, PreparedAnswers
 
 
 @dataclass(slots=True)
@@ -171,13 +171,20 @@ class KnowledgeBase:
         return "\n\n".join(chunks)
 
     def answer_context(self, query: str, documents: list[KnowledgeDocument] | None = None, *, intent_query: str | None = None) -> str:
-        """Keep only a few relevant approved sentences for the CPU voice budget."""
+        """Give each service in a comparison room for its own approved details."""
         terms = self._tokens(query)
         intent = intent_query or query
         procedural = bool(re.search(r"\b(?:how|involve|process|explain|happens)\b", intent, re.I)) and not bool(re.search(r"\b(?:how long|how many years|in business|been around|experience)\b", intent, re.I))
-        compare = bool(re.search(r"\b(?:compare|difference|versus|vs)\b", query, re.I))
+        compare = bool(re.search(r"\b(?:compare|difference|different|versus|vs)\b", query, re.I))
+        matches = documents if documents is not None else self.search(query, top_k=3)
+        if compare:
+            services = [doc for doc in matches if doc.category in CATEGORIES]
+            if len(services) >= 2:
+                matches = services
         chunks, used = [], 0
-        for document in (documents if documents is not None else self.search(query, top_k=2))[:2 if compare else 1]:
+        for document in matches[:2 if compare else 1]:
+            limit = min(1200, used + (600 if compare else 1200))
+            used += len(document.title) + 3
             sentences = [re.sub(r"\s+", " ", part).strip() for part in re.split(r"(?<=[.!?])\s+|\n\s*\n", document.body)]
             def relevance(item):
                 sentence = item[1]
@@ -186,10 +193,10 @@ class KnowledgeBase:
             scored = sorted(enumerate(sentences), key=relevance, reverse=True)
             selected = []
             for index, sentence in scored:
-                if not sentence or sentence.startswith('#') or used + len(sentence) > 1200:
+                if not sentence or sentence.startswith(('#', 'Ask ', 'Collect ')) or used + len(sentence) + 1 > limit:
                     continue
                 selected.append((index, sentence))
-                used += len(sentence)
+                used += len(sentence) + 1
                 if len(selected) == 2:
                     break
             if selected:

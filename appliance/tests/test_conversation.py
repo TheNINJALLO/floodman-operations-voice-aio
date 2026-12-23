@@ -688,7 +688,7 @@ async def test_unanswered_question_does_not_become_the_callers_name(core):
     session.state.stage = "name"
     reply = await core.process(session, "What color are the company trucks?")
     assert not session.state.name and session.state.stage == "name"
-    assert "team will need to confirm" in reply.text
+    assert "take a message" in reply.text and "team will need to confirm" not in reply.text
 
 
 @pytest.mark.asyncio

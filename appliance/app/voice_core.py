@@ -325,6 +325,9 @@ class VoiceCore:
         if next_detail:
             state.stage = next_detail
             info["asked"].append(next_detail)
+            if prefix and next_detail == "water_condition":
+                question = self._current_question(state)
+                return self._assistant(session, prefix + question, speech_parts=(prefix.strip(), question))
             return self._planned(session, prefix + self._current_question(state))
         for field in contact_fields(state):
             confirmation = state.confirmations.get(field)
@@ -580,8 +583,14 @@ class VoiceCore:
             return self._planned(session, "Take your time.")
         if gratitude(transcript) and state.stage not in {"anything_else", "additional_message"}:
             return self._planned(session, "You're welcome.")
-        prepared = self.knowledge.prepared_answers.match(transcript, topic=dialogue.get("topic", ""), description=state.description)
-        question_like = bool(prepared) or self._question_like(transcript) or company.is_question(transcript, has_topic=bool(dialogue))
+        bank = self.knowledge.prepared_answers
+        prepared = bank.match(transcript, topic=dialogue.get("topic", ""), description=state.description,
+                              previous_id=dialogue.pop("faq_id", ""))
+        area_answer = "" if prepared else self.business.coverage_answer(
+            transcript, following_area=dialogue.get("topic") == "service_area",
+            allow_bare_city=state.stage == "issue" and not state.description,
+        )
+        question_like = bool(prepared or area_answer) or self._question_like(transcript) or company.is_question(transcript, has_topic=bool(dialogue))
         if contact_side_detail(transcript, state.stage) and not question_like and not normalize_confirmation(transcript):
             # A caller can continue their story while a contact question is
             # pending. Their words are notes, never a guessed contact value.
@@ -636,6 +645,8 @@ class VoiceCore:
         repeat_requested = repeat_requested or spelling_requested
         spell_email = True
         if state.stage != "confirm_email" and repeat_requested:
+            if state.stage == "issue" and dialogue.get("turns"):
+                return self._planned(session, dialogue["turns"][-1]["answer"])
             return self._planned(session, self._current_question(state) or "Go ahead, I'm listening.")
         before_contacts = tuple(getattr(state, field) for field in ("name", "phone", "address", "email"))
         question_like = question_like and not spelling_requested
@@ -667,14 +678,15 @@ class VoiceCore:
         # Answer from deterministic business rules first, then approved local
         # knowledge. Neither path can perform protected business actions.
         eligible = question_like and not (state.stage == "issue" and kind != "service")
-        unsupported_question = classify_service(transcript).get("service_status") == "unsupported"
-        answer = prepared.answer if eligible and prepared else ""
+        service = classify_service(transcript)
+        unsupported_question = service["service_status"] == "unsupported"
+        answer = (prepared.answer if prepared else area_answer) if eligible else ""
         if eligible and not answer and (unsupported_question or company.policy_question(transcript) or not company.needs_detail(transcript)):
             answer = self.business.direct_answer(transcript)
         if eligible and not answer:
             answer = self.knowledge.direct_answer(transcript)
         query = company.search_query(transcript, dialogue, state.description)
-        documents = self.knowledge.search(query, top_k=3, max_chars=3600) if eligible else []
+        documents = self.knowledge.search(query, top_k=3, max_chars=3600) if eligible and not answer else []
         if eligible and not answer:
             answer = self.knowledge.conversation_answer(query, intent_query=transcript, documents=documents)
         source = "approved_faq" if answer and prepared else "approved_rules" if answer else "unavailable"
@@ -683,22 +695,30 @@ class VoiceCore:
             if context:
                 contextual = getattr(self.llm, "answer_in_conversation", None)
                 if contextual is not None:
-                    new_topic = bool(classify_service(transcript).get("service_key"))
+                    new_topic = bool(service["service_key"])
                     recent = {} if new_topic else dialogue
                     answer = await contextual(transcript, context, company.context_summary(recent, state.description))
                 else:
                     answer = await self.llm.answer(transcript, context)
                 source = {"xai-grok": "xai_model", "grok-account": "grok_account"}.get(
                     getattr(self.llm, "provider_name", ""), "local_model") if answer else "unavailable"
+            if not answer and company.process_question(transcript):
+                prepared = bank.process_answer(service["service_key"])
+                if prepared:
+                    answer, source = prepared.answer, "approved_faq"
         if answer:
-            topic = prepared.service if prepared else documents[0].category if documents else classify_service(transcript).get("service_key", "")
+            topic = service["service_key"] or (documents[0].category if documents else "")
+            if prepared:
+                topic = bank.topic_for(prepared)
+            elif area_answer:
+                topic = "service_area"
             company.remember(dialogue, transcript, answer, topic)
             emit_current("company_answer", reason=source, stage=state.stage)
             if prepared:
+                dialogue["faq_id"] = prepared.id
                 emit_current("company_faq", reason=prepared.id, stage=state.stage)
             if state.stage == "issue" and intake_request:
                 state.description = transcript
-                service = classify_service(transcript)
                 state.service_status = service["service_status"]
                 state.service_key = service["service_key"]
                 capture_volunteered(state, transcript)
@@ -709,7 +729,7 @@ class VoiceCore:
 
         if eligible and not repeat_requested and not intake_request and company.question_words(transcript):
             emit_current("company_answer", reason="unavailable", stage=state.stage)
-            answer = "The team will need to confirm that detail for you."
+            answer = company.missing_answer(transcript)
             company.remember(dialogue, transcript, answer)
             return self._planned(session, answer)
 
@@ -731,7 +751,6 @@ class VoiceCore:
 
         if state.stage == "issue":
             state.description = transcript
-            service = classify_service(transcript)
             state.service_status = service["service_status"]
             state.service_key = service["service_key"]
             capture_volunteered(state, transcript)
@@ -739,6 +758,10 @@ class VoiceCore:
             if state.service_status == "unsupported":
                 state.unsupported_notice_spoken = True
                 prefix = "That is not a service Floodman offers, but I will still send the details to the team. "
+            elif company.incoming_water(transcript):
+                water = bank.by_id.get("water-service")
+                if water:
+                    prefix = water.answer + " "
             prefix = company.supportive_opening(transcript) + prefix
             return self._next_reply(session, prefix=prefix)
 

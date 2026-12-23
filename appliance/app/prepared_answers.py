@@ -33,8 +33,49 @@ def wording(text: str) -> str:
     words = re.sub(r"\bcrawlspace\b", "crawl space", words)
     words = re.sub(r"^(?:(?:oh|well|um|uh|hey|hello|hi|okay|ok|so|and|also|but|please|thanks|thank you) )+", "", words)
     words = re.sub(r"^i (?:(?:was|am|m) )?(?:just )?(?:wondering|curious|wondered|wanted to (?:ask|know)) (?:if |whether )?", "", words)
+    words = re.sub(r"^(?:can|could|would) you (?:please )?tell me (?:a (?:little|bit) (?:bit )?)?(?:more )?about ", "tell me about ", words)
+    words = re.sub(r"^(?:can|could|would) you (?:please )?tell me (what|how|where|when|who|why) ", r"\1 ", words)
+    words = re.sub(r"^(?:does flood ?man|do you folks) ", "do you ", words)
+    words = re.sub(r"^(?:how|and what) about ", "what about ", words)
+    words = re.sub(r"\bflood man\b", "floodman", words)
+    words = re.sub(r"\bwater proofing\b", "waterproofing", words)
     words = re.sub(r" (?:please|thanks|thank you)$", "", words)
     return words
+
+
+# Only a whole service name in a simple question can borrow a reviewed
+# description. Don't reduce requests about specific repairs, cost or safety
+# to the name of a service that happens to occur in the sentence.
+SERVICE_SUBJECTS = {
+    "water_damage_restoration": ("water damage", "water damage restoration", "water mitigation", "flood cleanup", "water extraction"),
+    "basement_waterproofing": ("basement waterproofing", "waterproofing", "wet basements", "leaky basements", "basement leaks"),
+    "foundation_repair": ("foundation repair", "foundation repairs", "foundations", "foundation cracks", "bowing walls"),
+    "crawl_space_encapsulation": ("crawl spaces", "a crawl space", "crawl space", "crawl space encapsulation", "encapsulation"),
+    "mold_remediation": ("mold", "mold removal", "mold remediation", "mold cleanup"),
+    "sump_pump_and_drainage": ("drainage", "sump pumps", "sump pump", "sump pump problems", "sump pumps and drainage"),
+}
+
+MORE_DETAIL = {
+    "company-services": "company-background",
+    "company-background": "company-inspection-visit",
+    "water-process": "water-moisture-checks",
+    "basement-inspection": "basement-causes",
+    "foundation-process": "foundation-inspection-details",
+    "crawl-process": "crawl-moisture-odor",
+    "mold-process": "mold-moisture",
+    "drainage-process": "sump-service",
+}
+
+
+def service_subject(words: str) -> str:
+    match = re.fullmatch(
+        r"(?:tell me (?:more )?about|what (?:about|is|s)|explain|how do you (?:handle|deal with)|"
+        r"(?:do|can|could|would) you (?:do|offer|provide|handle|work on|deal with|help (?:me )?with)) (.+?)(?: too| as well)?",
+        words,
+    )
+    if not match:
+        return ""
+    return next((key for key, names in SERVICE_SUBJECTS.items() if match[1] in names), "")
 
 
 class PreparedAnswer(BaseModel):
@@ -89,6 +130,8 @@ class PreparedAnswers:
                     self.invalid_entries += 1
         counts = Counter(entry.id for entry in records)
         self.entries = tuple(entry for entry in records if counts[entry.id] == 1)
+        self.by_id = {entry.id: entry for entry in self.entries}
+        self.categories = {entry.source: sources[entry.source][0].category for entry in self.entries}
         self.questions = defaultdict(list)
         self.followups = defaultdict(list)
         for entry in self.entries:
@@ -99,17 +142,39 @@ class PreparedAnswers:
         if self.invalid_entries:
             logger.warning("Prepared company answers skipped %d invalid or stale entries", self.invalid_entries)
 
-    def match(self, text: str, *, topic: str = "", description: str = "") -> PreparedAnswer | None:
+    def match(self, text: str, *, topic: str = "", description: str = "", previous_id: str = "") -> PreparedAnswer | None:
         key = wording(text)
         # No fuzzy token similarity: cost, negation, guarantees and health
         # questions must not borrow a reassuring answer to a different question.
         direct = self.questions.get(key, [])
         if direct:
             return direct[0] if len(direct) == 1 else None
+        if previous_id in MORE_DETAIL and key in {"tell me more", "can you tell me more", "tell me more about that", "what else"}:
+            return self.by_id.get(MORE_DETAIL[previous_id])
+        subject = service_subject(key)
+        if subject:
+            return self.process_answer(subject)
         service = classify_service(text).get("service_key", "")
         if not service:
             service = CATEGORIES.get(topic, topic) if topic in CATEGORIES or topic in CATEGORIES.values() else ""
         if not service:
             service = classify_service(description).get("service_key", "")
+        if service and key in {"how does that work", "how do you do that", "can you explain that", "what s involved",
+                               "what does that involve", "what is involved", "what do you do for that", "how is that done",
+                               "tell me more", "can you tell me more", "tell me more about that", "tell me about that"}:
+            return self.process_answer(service)
         followups = [entry for entry in self.followups.get(key, []) if not entry.service or (service and entry.service == service)]
         return followups[0] if len(followups) == 1 else None
+
+    def topic_for(self, entry: PreparedAnswer) -> str:
+        if entry.service:
+            return entry.service
+        if entry.id in {"company-services", "company-background"}:
+            return "company"
+        return "service_area" if self.categories.get(entry.source) == "service_area" else ""
+
+    def process_answer(self, service: str) -> PreparedAnswer | None:
+        if not service:
+            return None
+        matches = [e for e in self.followups.get("how does it work", ()) if e.service == service]
+        return matches[0] if len(matches) == 1 else None

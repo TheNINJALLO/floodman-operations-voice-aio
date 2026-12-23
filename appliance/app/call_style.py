@@ -7,7 +7,7 @@ import re
 
 from app.intake import normalized
 
-GREETING = "Hello, this is Avery, Floodman's digital assistant. How may I help you today?"
+GREETING = "Thanks for calling Floodman. I'm Avery, your digital assistant. How can I help you today?"
 INTRODUCTION = "You're through to Floodman. I'm Avery, the digital assistant."
 IDENTITY = "I'm Avery, Floodman's digital assistant. This is an automated conversation."
 FAREWELL = "Thanks for calling Floodman, and take care. Goodbye."
