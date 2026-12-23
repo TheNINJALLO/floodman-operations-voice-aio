@@ -21,7 +21,7 @@ jobs:
       run:
         working-directory: appliance
     env:
-      DATA_DIR: ${{ runner.temp }}/grok-account-data
+      DATA_DIR: ${{ github.workspace }}/data/grok-account-ci
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
         if: always()
         with:
           name: grok-account-tests
-          path: ${{ runner.temp }}/grok-account-data/grok-account-tests.xml
+          path: ${{ env.DATA_DIR }}/grok-account-tests.xml
 
   build:
     needs: test
