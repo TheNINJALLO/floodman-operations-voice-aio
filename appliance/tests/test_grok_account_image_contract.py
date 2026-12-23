@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import importlib.util
 import os
 import re
 import shlex
 import subprocess
 import sys
+import zipfile
 from unittest.mock import AsyncMock
 
 import httpx
@@ -50,6 +52,7 @@ def test_overlay_copies_only_the_reviewed_runtime_payload(project_root):
         "app/audiosocket.py", "app/config.py", "app/learning.py", "app/main.py", "app/tel_agent_runtime.py",
         "app/voice_core.py", "app/grok.py", "app/grok_account.py", "app/grok_account_setup.py",
         "app/business.py", "app/call_style.py", "app/company_conversation.py", "app/conversation.py",
+        "app/intake.py", "app/intake_flow.py", "app/tel_agent_phone.py",
         "app/knowledge.py", "app/llm.py", "app/prepared_answers.py", "app/streaming_stt.py",
         "knowledge/02-common-service-questions.md",
         "scripts/download_models.py", "scripts/entrypoint.sh", "scripts/preflight.py", "scripts/grok_account.py",
@@ -60,6 +63,23 @@ def test_overlay_copies_only_the_reviewed_runtime_payload(project_root):
     assert "USER container\nWORKDIR /home/container" in dockerfile
     assert not re.search(r"^(?:ENTRYPOINT|CMD|EXPOSE|HEALTHCHECK)\s", dockerfile, re.M)
     assert not re.search(r"apt-get|pip install|cmake|huggingface|curl |wget ", dockerfile)
+
+
+def test_every_changed_application_module_is_in_the_image(project_root):
+    # Compare the checkout (including new modules) to the immutable base, not
+    # just to a second hand-maintained list of COPY instructions.
+    dockerfile = (project_root / "Dockerfile.grok-account").read_text(encoding="utf8")
+    copied = {path for line in dockerfile.splitlines() if line.startswith("COPY ") and line.endswith(" ./app/")
+              for path in shlex.split(line)[1:-1]}
+    before = subprocess.check_output(["git", "archive", "--format=zip", BASE_REVISION, "appliance/app"],
+                                     cwd=project_root.parent)
+    with zipfile.ZipFile(io.BytesIO(before)) as archive:
+        files = set(archive.namelist())
+        for path in (project_root / "app").rglob("*.py"):
+            relative = path.relative_to(project_root).as_posix()
+            original = "appliance/" + relative
+            if original not in files or path.read_bytes().replace(b"\r\n", b"\n") != archive.read(original).replace(b"\r\n", b"\n"):
+                assert relative in copied, f"Missing changed application module in Dockerfile.grok-account: {relative}"
 
 
 def test_candidate_workflow_cannot_overwrite_a_production_tag(project_root):

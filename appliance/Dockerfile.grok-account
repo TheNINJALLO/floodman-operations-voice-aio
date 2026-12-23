@@ -16,6 +16,8 @@ b4b6cedb1dd1c1d13e21211bea255031c7d1ae2d9461684e2cb19d1a7535e8af  /opt/floodman/
 88345cb0a0bc777dadb4940011c487e034eb1e8a26c54bbc16285db77a7d3d54  /opt/floodman/app/call_style.py
 747ea3693637a91a3842b89619a4154e8f5bf96c1866f9441968741eda6af228  /opt/floodman/app/company_conversation.py
 94e6ba825bdf31dba38f480a3da9dc008f17ce0b3499cf8f0397e011b8ebd6c5  /opt/floodman/app/conversation.py
+e05fdbfeace9a1aa334525bdf88af85f0d9544aa32dae6c17aa550b25a4c9295  /opt/floodman/app/intake.py
+8a5eb7c37107e445cce3d683a9abf20ecaaa3193b97145da571d1efd6c8b83e8  /opt/floodman/app/intake_flow.py
 03e45a674e462900b4a8463ef90766b4597df6e6d6bfb7c30caa06af72dae1e1  /opt/floodman/app/knowledge.py
 b540060a3e710fcdd06902451101afd01e96614ef060b461fd76ef4d2f79e041  /opt/floodman/app/prepared_answers.py
 b2e6fe22fd6bd1f67ca5f373eb3b278fc7cae79898bb36cec08d8e8a8f516613  /opt/floodman/knowledge/02-common-service-questions.md
@@ -37,6 +39,7 @@ VERIFY_BASE
 
 COPY app/audiosocket.py app/config.py app/learning.py app/main.py app/tel_agent_runtime.py app/voice_core.py app/grok.py app/grok_account.py app/grok_account_setup.py ./app/
 COPY app/business.py app/call_style.py app/company_conversation.py app/conversation.py app/knowledge.py app/llm.py app/prepared_answers.py app/streaming_stt.py ./app/
+COPY app/intake.py app/intake_flow.py app/tel_agent_phone.py ./app/
 COPY knowledge/02-common-service-questions.md ./knowledge/
 COPY scripts/download_models.py scripts/entrypoint.sh scripts/preflight.py scripts/grok_account.py scripts/start-voice-control.sh scripts/smoke_grok_account_image.py ./scripts/
 COPY supervisor/supervisord.conf ./supervisor/

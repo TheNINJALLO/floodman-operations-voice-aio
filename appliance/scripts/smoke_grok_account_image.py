@@ -83,6 +83,19 @@ def main(*, initialize_agent: bool = False) -> int:
     assert answers.match("What about mold removal?").id == "mold-process"
     assert runtime.llm.knowledge_tokens >= 64
 
+    # Exercise the installed modules. Source tests alone cannot catch an
+    # older intake or phone driver accidentally inherited from the base image.
+    from app.intake import address_answer
+    from app.intake_flow import confirmation_parts
+    from app.models import IntakeState
+    from app.tel_agent_phone import call_end_action
+    from app.voice_core import CallSession
+    state = IntakeState(call_uuid="image-smoke", address=address_answer("1-2-3 Main Street"))
+    assert state.address == "123 Main Street"
+    assert confirmation_parts(state, "address") == ("That's one, two, three, Main Street", "Is that the right address?")
+    state.metadata["conversation"] = {"farewell_from": "address"}
+    assert call_end_action(CallSession(0, state)) == ("caller_hangup", "caller_hangup")
+
     helper_path = source_root / "scripts/grok_account.py"
     spec = importlib.util.spec_from_file_location("grok_account_image_helper", helper_path)
     assert spec is not None and spec.loader is not None
