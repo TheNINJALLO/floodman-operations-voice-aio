@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
 import hashlib
 import importlib.util
 import json
@@ -37,7 +36,8 @@ def artifact(monkeypatch):
     monkeypatch.setattr(setup, "_platform_name", lambda: "linux-x86_64")
     binary = b"official executable test fixture"
     digest = hashlib.sha256(binary).hexdigest()
-    return binary, digest, gzip.compress(binary)
+    monkeypatch.setitem(setup.PINNED_SHA256, "linux-x86_64", digest)
+    return binary, digest
 
 
 def install_http(monkeypatch, handler):
@@ -60,46 +60,54 @@ def fake_version(monkeypatch):
     def inspect(settings, *, executable=None):
         target = executable or settings.grok_account_executable
         assert target.is_file()
-        return f"grok {setup.PINNED_VERSION} (test-build) [unified]"
+        return f"grok {setup.PINNED_VERSION} (test-build)"
 
     monkeypatch.setattr(setup, "installed_version", inspect)
 
 
-def test_install_downloads_the_pinned_release_and_verifies_before_replacing(configured, artifact, monkeypatch):
-    binary, digest, packed = artifact
+@pytest.mark.parametrize("existing", [False, True])
+def test_install_downloads_pinned_native_release_and_upgrades_unified_agent(configured, artifact, monkeypatch, existing):
+    binary, _ = artifact
+    if existing:
+        configured.grok_account_executable.parent.mkdir(parents=True)
+        configured.grok_account_executable.write_bytes(b"old unified agent 2.0.25")
     fake_version(monkeypatch)
-    requests = install_http(monkeypatch, lambda request: httpx.Response(
-        200, content=(digest + "  artifact\n").encode() if request.url.path.endswith(".sha256") else packed,
-    ))
+    requests = install_http(monkeypatch, lambda request: httpx.Response(200, content=binary))
     installed = setup.install_agent(configured)
     assert installed == configured.grok_account_executable
     assert installed.read_bytes() == binary
     assert installed.resolve().is_relative_to(configured.data_dir.resolve())
-    assert len(requests) == 2
-    assert all("agent-host-2.0.25-linux-x86_64" in str(request.url) for request in requests)
+    assert [str(request.url) for request in requests] == ["https://x.ai/cli/grok-1.0.116-linux-x86_64"]
+
+
+def test_matching_native_binary_is_reverified_and_reused_without_network(configured, artifact, monkeypatch):
+    binary, _ = artifact
+    configured.grok_account_executable.parent.mkdir(parents=True)
+    configured.grok_account_executable.write_bytes(binary)
+    fake_version(monkeypatch)
+    requests = install_http(monkeypatch, lambda request: pytest.fail("Verified release must not be downloaded again"))
+    assert setup.install_agent(configured) == configured.grok_account_executable
+    assert requests == []
 
 
 def test_install_falls_back_only_to_the_official_cdn(configured, artifact, monkeypatch):
-    _, digest, packed = artifact
+    binary, _ = artifact
     fake_version(monkeypatch)
 
     def response(request):
         if request.url.host == "x.ai":
             return httpx.Response(503)
-        return httpx.Response(200, content=digest.encode() if request.url.path.endswith(".sha256") else packed)
+        return httpx.Response(200, content=binary)
 
     requests = install_http(monkeypatch, response)
     assert setup.install_agent(configured).is_file()
-    assert [request.url.host for request in requests] == ["x.ai", "storage.googleapis.com", "storage.googleapis.com"]
+    assert [request.url.host for request in requests] == ["x.ai", "storage.googleapis.com"]
 
 
 def test_corrupt_download_cannot_replace_an_existing_agent(configured, artifact, monkeypatch):
-    _, digest, _ = artifact
     configured.grok_account_executable.parent.mkdir(parents=True)
     configured.grok_account_executable.write_bytes(b"existing agent")
-    install_http(monkeypatch, lambda request: httpx.Response(
-        200, content=digest.encode() if request.url.path.endswith(".sha256") else gzip.compress(b"tampered"),
-    ))
+    install_http(monkeypatch, lambda request: httpx.Response(200, content=b"tampered"))
     with pytest.raises(ValueError, match="checksum mismatch"):
         setup.install_agent(configured)
     assert configured.grok_account_executable.read_bytes() == b"existing agent"
@@ -107,7 +115,8 @@ def test_corrupt_download_cannot_replace_an_existing_agent(configured, artifact,
 
 @pytest.mark.parametrize("destination", [
     "https://example.com/download", "http://x.ai/cli/unified/file", "https://x.ai.evil.example/cli/unified/file",
-    "https://storage.googleapis.com/unrelated/file", "https://x.ai/cli/unified/file?token=secret",
+    "https://storage.googleapis.com/unrelated/file", "https://x.ai/cli/grok-1.0.116-linux-x86_64?token=secret",
+    "https://x.ai/cli/install.sh", "https://x.ai/cli/unified/agent-host-2.0.25-linux-x86_64",
 ])
 def test_redirects_cannot_leave_official_https_artifact_paths(configured, destination, monkeypatch):
     requests = install_http(monkeypatch, lambda request: httpx.Response(302, headers={"Location": destination}))
@@ -117,17 +126,17 @@ def test_redirects_cannot_leave_official_https_artifact_paths(configured, destin
 
 
 def test_official_redirect_is_followed_after_validation(configured, artifact, monkeypatch):
-    _, digest, packed = artifact
+    binary, _ = artifact
     fake_version(monkeypatch)
 
     def response(request):
         if request.url.host == "x.ai":
             return httpx.Response(302, headers={"Location": "https://storage.googleapis.com/grok-build-public-artifacts" + request.url.path})
-        return httpx.Response(200, content=digest.encode() if request.url.path.endswith(".sha256") else packed)
+        return httpx.Response(200, content=binary)
 
     requests = install_http(monkeypatch, response)
     assert setup.install_agent(configured).is_file()
-    assert len(requests) == 4
+    assert len(requests) == 2
 
 
 def test_install_refuses_a_destination_outside_data_dir(configured, monkeypatch):
@@ -137,15 +146,70 @@ def test_install_refuses_a_destination_outside_data_dir(configured, monkeypatch)
     assert not forbidden.exists()
 
 
-def test_decompressed_size_is_bounded(configured, artifact, monkeypatch):
-    _, digest, packed = artifact
+def test_raw_binary_download_size_is_bounded(configured, artifact, monkeypatch):
+    binary, _ = artifact
     monkeypatch.setattr(setup, "MAX_BINARY_BYTES", 3)
-    install_http(monkeypatch, lambda request: httpx.Response(
-        200, content=digest.encode() if request.url.path.endswith(".sha256") else packed,
-    ))
+    install_http(monkeypatch, lambda request: httpx.Response(200, content=binary))
     with pytest.raises(ValueError, match="size limit"):
         setup.install_agent(configured)
     assert not configured.grok_account_executable.exists()
+
+
+@pytest.mark.parametrize("system,machine", [("Darwin", "x86_64"), ("Linux", "aarch64"), ("Windows", "ARM64")])
+def test_platforms_without_reviewed_native_hashes_fail_before_network(configured, monkeypatch, system, machine):
+    monkeypatch.setattr(setup.platform, "system", lambda: system)
+    monkeypatch.setattr(setup.platform, "machine", lambda: machine)
+    install_http(monkeypatch, lambda request: pytest.fail("Unsupported platforms must not download an agent"))
+    with pytest.raises(ValueError, match="No pinned native Grok agent for this platform"):
+        setup.install_agent(configured)
+
+
+def test_wrong_native_version_cannot_replace_existing_agent(configured, artifact, monkeypatch):
+    binary, _ = artifact
+    configured.grok_account_executable.parent.mkdir(parents=True)
+    configured.grok_account_executable.write_bytes(b"old unified agent")
+    install_http(monkeypatch, lambda request: httpx.Response(200, content=binary))
+    monkeypatch.setattr(setup, "installed_version", lambda *args, **kwargs: "grok 2.0.25 (test) [unified]")
+    with pytest.raises(ValueError, match="version does not match"):
+        setup.install_agent(configured)
+    assert configured.grok_account_executable.read_bytes() == b"old unified agent"
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_windows_native_release_requires_signature_even_when_reused(configured, artifact, monkeypatch, existing):
+    binary, digest = artifact
+    monkeypatch.setattr(setup, "_platform_name", lambda: "windows-x86_64")
+    monkeypatch.setitem(setup.PINNED_SHA256, "windows-x86_64", digest)
+    checked = []
+    monkeypatch.setattr(setup, "_verify_windows_signature", lambda settings, path: checked.append(path))
+    fake_version(monkeypatch)
+    if existing:
+        configured.grok_account_executable.parent.mkdir(parents=True)
+        configured.grok_account_executable.write_bytes(binary)
+    requests = install_http(monkeypatch, lambda request: httpx.Response(200, content=binary))
+    assert setup.install_agent(configured).read_bytes() == binary
+    assert len(checked) == 1
+    assert len(requests) == (0 if existing else 1)
+    if requests:
+        assert requests[0].url.path == "/cli/grok-1.0.116-windows-x86_64.exe"
+
+
+def test_untrusted_windows_signature_cannot_replace_existing_agent(configured, artifact, monkeypatch):
+    binary, digest = artifact
+    monkeypatch.setattr(setup, "_platform_name", lambda: "windows-x86_64")
+    monkeypatch.setitem(setup.PINNED_SHA256, "windows-x86_64", digest)
+    configured.grok_account_executable.parent.mkdir(parents=True)
+    configured.grok_account_executable.write_bytes(b"previous agent")
+    install_http(monkeypatch, lambda request: httpx.Response(200, content=binary))
+
+    def reject(settings, path):
+        raise ValueError("Official agent signature is not valid")
+
+    monkeypatch.setattr(setup, "_verify_windows_signature", reject)
+    monkeypatch.setattr(setup, "installed_version", lambda *args, **kwargs: pytest.fail("Do not execute an untrusted binary"))
+    with pytest.raises(ValueError, match="signature"):
+        setup.install_agent(configured)
+    assert configured.grok_account_executable.read_bytes() == b"previous agent"
 
 
 @pytest.mark.parametrize("browser,method", [(False, "--device-auth"), (True, "--oauth")])
@@ -166,6 +230,7 @@ def test_login_runs_only_the_official_flow_with_isolated_environment(configured,
     assert captured["env"]["GROK_HOME"] == str(configured.grok_account_home)
     assert "XAI_API_KEY" not in captured["env"] and "HTTP_PROXY" not in captured["env"]
     assert "shell" not in captured and "capture_output" not in captured
+    assert captured["timeout"] == setup.LOGIN_TIMEOUT_SECONDS == 600
 
 
 def test_version_does_not_authenticate_or_start_a_model(configured, monkeypatch):
@@ -173,10 +238,10 @@ def test_version_does_not_authenticate_or_start_a_model(configured, monkeypatch)
 
     def run(argv, **kwargs):
         invocations.append(argv)
-        return SimpleNamespace(stdout="grok 2.0.25 (test-build) [unified]\n", returncode=0)
+        return SimpleNamespace(stdout="grok 1.0.116 (test-build)\n", returncode=0)
 
     monkeypatch.setattr(setup.subprocess, "run", run)
-    assert setup.installed_version(configured).startswith("grok 2.0.25 ")
+    assert setup.installed_version(configured).startswith("grok 1.0.116 ")
     assert invocations == [[str(configured.grok_account_executable), "--no-auto-update", "--version"]]
 
 
@@ -364,7 +429,7 @@ def test_other_setup_operations_never_consume_a_probe_reply(
     monkeypatch.setattr(probe_script, "install_agent", lambda settings: settings.grok_account_executable)
     monkeypatch.setattr(probe_script, "login", lambda settings, **kwargs: 0)
     monkeypatch.setattr(probe_script, "account_status", AsyncMock(return_value=True))
-    monkeypatch.setattr(probe_script, "installed_version", lambda settings: "grok 2.0.25 (test)")
+    monkeypatch.setattr(probe_script, "installed_version", lambda settings: "grok 1.0.116 (test)")
     argv = ["panel-setup", "--mode", mode] if panel else [mode]
     assert probe_script.main(argv) == 0
     request.assert_not_awaited()

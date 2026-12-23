@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
 import hashlib
 import json
 import logging
@@ -21,14 +20,17 @@ import httpx
 from app.config import Settings
 from app.grok_account import account_environment, account_paths
 
-PINNED_VERSION = "2.0.25"
+PINNED_VERSION = "1.0.116"
 OFFICIAL_FEEDS = (
-    "https://x.ai/cli/unified",
-    "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified",
+    "https://x.ai/cli",
+    "https://storage.googleapis.com/grok-build-public-artifacts/cli",
 )
-WINDOWS_X64_SHA256 = "a9dbc7d1083fac53dae9d4d9f3601b1622290fb2b86ef4468add647ac8bdf1d3"
-MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+PINNED_SHA256 = {
+    "linux-x86_64": "96b7d436d7405eb8b4da5ad5fd9f97c900b8d63175682aa41db119a5ec1c29c0",
+    "windows-x86_64": "e99f48bc783ee5e0e1f07bb8be2b2501b95f51a877d8b62f21669f4a05940310",
+}
 MAX_BINARY_BYTES = 1024 * 1024 * 1024
+LOGIN_TIMEOUT_SECONDS = 600
 PROBE_BUDGET_SECONDS = 15.0
 _probe_context = ContextVar("grok_account_connection_probe", default=False)
 
@@ -48,9 +50,10 @@ def _platform_name() -> str:
     system = platform.system().lower()
     machine = platform.machine().lower()
     architecture = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}.get(machine)
-    if system not in {"windows", "linux", "darwin"} or architecture is None:
-        raise ValueError("No supported official Grok agent for this platform")
-    return f"{'macos' if system == 'darwin' else system}-{architecture}"
+    target = f"{system}-{architecture}"
+    if target not in PINNED_SHA256:
+        raise ValueError("No pinned native Grok agent for this platform; Linux and Windows x86_64 are supported")
+    return target
 
 
 def _official_url(url: str) -> bool:
@@ -62,9 +65,13 @@ def _official_url(url: str) -> bool:
             return False
     except ValueError:
         return False
-    return ((parsed.hostname == "x.ai" and parsed.path.startswith("/cli/unified/")) or
+    artifacts = {
+        f"grok-{PINNED_VERSION}-{target}{'.exe' if target.startswith('windows-') else ''}"
+        for target in PINNED_SHA256
+    }
+    return ((parsed.hostname == "x.ai" and parsed.path in {f"/cli/{name}" for name in artifacts}) or
             (parsed.hostname == "storage.googleapis.com" and
-             parsed.path.startswith("/grok-build-public-artifacts/cli/unified/")))
+             parsed.path in {f"/grok-build-public-artifacts/cli/{name}" for name in artifacts}))
 
 
 def _fetch(client: httpx.Client, url: str, destination: Path, *, limit: int) -> None:
@@ -99,14 +106,6 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b""):
             result.update(chunk)
     return result.hexdigest()
-
-
-def _checksum_file(path: Path) -> str:
-    parts = path.read_text(encoding="ascii").strip().split()
-    value = parts[0] if parts else ""
-    if not re.fullmatch(r"[a-fA-F0-9]{64}", value):
-        raise ValueError("Invalid official agent checksum")
-    return value.lower()
 
 
 def _verify_windows_signature(settings: Settings, path: Path) -> None:
@@ -160,41 +159,32 @@ def install_agent(settings: Settings) -> Path:
     target = _platform_name()
     windows = target.startswith("windows-")
     suffix = ".exe" if windows else ""
-    artifact = f"agent-host-{PINNED_VERSION}-{target}{suffix}"
-    pinned = WINDOWS_X64_SHA256 if target == "windows-x86_64" else None
-    # Reuse the already verified Windows installation without fetching again.
-    if pinned and executable.is_file() and _sha256(executable) == pinned:
-        _verify_windows_signature(settings, executable)
+    artifact = f"grok-{PINNED_VERSION}-{target}{suffix}"
+    pinned = PINNED_SHA256.get(target)
+    if pinned is None:
+        raise ValueError("No pinned native Grok agent checksum for this platform")
+    # Native releases publish no checksum sidecars. Trust only these reviewed
+    # release hashes, including when upgrading an existing unified installation.
+    if executable.is_file() and _sha256(executable) == pinned:
+        if windows:
+            _verify_windows_signature(settings, executable)
         if not installed_version(settings).startswith(f"grok {PINNED_VERSION} "):
             raise ValueError("Installed agent version does not match the pinned release")
         return executable
-    checksum = downloads / (artifact + ".sha256")
-    archive = downloads / (artifact + ".gz")
     staged = downloads / (artifact + ".verified" + suffix)
     timeout = httpx.Timeout(connect=10, read=120, write=10, pool=10)
     with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False) as client:
         last_error: Exception | None = None
         for feed in OFFICIAL_FEEDS:
             try:
-                _fetch(client, f"{feed}/{artifact}.sha256", checksum, limit=4096)
-                expected = _checksum_file(checksum)
-                if pinned and expected != pinned:
-                    raise ValueError("Official agent checksum differs from the pinned release")
-                _fetch(client, f"{feed}/{artifact}.gz", archive, limit=MAX_ARCHIVE_BYTES)
+                _fetch(client, f"{feed}/{artifact}", staged, limit=MAX_BINARY_BYTES)
                 last_error = None
                 break
             except httpx.HTTPError as exc:
                 last_error = exc
         if last_error is not None:
             raise ValueError("Official Grok agent download is unavailable") from None
-    total = 0
-    with gzip.open(archive, "rb") as source, staged.open("wb") as destination:
-        while chunk := source.read(1024 * 1024):
-            total += len(chunk)
-            if total > MAX_BINARY_BYTES:
-                raise ValueError("Agent binary exceeds its size limit")
-            destination.write(chunk)
-    if _sha256(staged) != expected:
+    if _sha256(staged) != pinned:
         raise ValueError("Official Grok agent checksum mismatch")
     if windows:
         _verify_windows_signature(settings, staged)
@@ -215,7 +205,7 @@ def login(settings: Settings, *, browser: bool = False) -> int:
     completed = subprocess.run(
         [str(executable), "--no-auto-update", "login", "--oauth" if browser else "--device-auth",
          "--leader-socket", str(work / "a.sock")],
-        env=environment, cwd=work, check=False,
+        env=environment, cwd=work, check=False, timeout=LOGIN_TIMEOUT_SECONDS,
     )
     return completed.returncode
 

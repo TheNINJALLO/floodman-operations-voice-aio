@@ -204,6 +204,8 @@ async def test_account_reasoning_is_disabled_only_for_supported_model_family(con
 async def test_account_chat_uses_cached_sign_in_and_complete_acp_answer(configured, subprocesses):
     seen, processes = subprocesses()
     assert await GrokAccountLLM(configured)._chat(MESSAGES, max_tokens=80, temperature=0.2) == "Approved answer."
+    command, _ = seen[0]
+    assert "--no-leader" in command and "--leader" not in command
     process = processes[0]
     initialized = requests(process, "initialize")[0]["params"]
     assert not initialized.get("clientCapabilities", {}).get("fs")
@@ -304,7 +306,7 @@ async def test_spawn_has_no_shell_tools_external_keys_or_external_runtime_files(
     args, options = seen[0]
     assert str(args[0]) == str(configured.grok_account_executable)
     command = args.index("agent")
-    assert args[command : command + 2] == ("agent", "stdio")
+    assert args[command : command + 3] == ("agent", "--no-leader", "stdio")
     assert "--always-approve" not in args and "--yolo" not in args
     assert "--tools=" in args
     assert args[args.index("--deny") + 1] == "*"
@@ -331,6 +333,40 @@ async def test_health_authenticates_without_spending_a_model_turn(configured, su
     assert requests(process, "authenticate")
     assert not requests(process, "session/prompt")
     assert_reaped(process)
+
+
+@pytest.mark.asyncio
+async def test_health_allows_native_cold_start_without_requesting_a_model_turn(configured, monkeypatch):
+    provider = GrokAccountLLM(configured)
+    seen = []
+
+    async def cold_start(messages, **kwargs):
+        seen.append(messages)
+        await asyncio.sleep(2.1)
+        return ""
+
+    monkeypatch.setattr(provider, "_agent", cold_start)
+    assert await provider.health() is True
+    assert provider.remote_healthy is True
+    assert seen == [None]
+
+
+@pytest.mark.asyncio
+async def test_health_cancels_a_stalled_agent_within_the_configured_budget(configured, monkeypatch):
+    provider = GrokAccountLLM(replace(configured, grok_account_timeout_seconds=0.2))
+    cancelled = asyncio.Event()
+
+    async def stalled(messages, **kwargs):
+        assert messages is None
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(provider, "_agent", stalled)
+    assert await provider.health() is False
+    assert provider.remote_healthy is False
+    assert cancelled.is_set()
 
 
 @pytest.mark.asyncio

@@ -555,7 +555,7 @@
             "default_value": "false",
             "user_viewable": true,
             "user_editable": true,
-            "rules": "required|boolean",
+            "rules": "required|string|in:true,false",
             "field_type": "text"
         },
         {

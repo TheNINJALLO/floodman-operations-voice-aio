@@ -59,6 +59,19 @@ def account_environment(settings: Settings) -> dict[str, str]:
     return environment
 
 
+def account_agent_command(settings: Settings) -> tuple[str, ...]:
+    """Build the restricted ACP client command used by answering and image checks."""
+    executable, _, work = account_paths(settings)
+    model = settings.grok_account_model
+    reasoning = ("--reasoning-effort", "none") if model.lower().startswith("grok-4.3") else ()
+    return (
+        str(executable), "--no-auto-update", "--tools=", "--deny", "*",
+        "--no-plan", "--no-subagents", "--no-memory", "--disable-web-search", "--max-turns", "1",
+        "--system-prompt-override", AGENT_INSTRUCTIONS, "-m", model, *reasoning, "agent", "--no-leader", "stdio",
+        "--leader-socket", str(work / "a.sock"),
+    )
+
+
 async def _close_process(process: asyncio.subprocess.Process) -> None:
     if process.stdin is not None:
         with contextlib.suppress(OSError, RuntimeError):
@@ -154,16 +167,10 @@ class GrokAccountLLM(TelAgentLLM):
 
     async def _agent(self, messages: list[dict[str, str]] | None, *, max_tokens: int = 180,
                      json_schema: dict[str, Any] | None = None) -> str:
-        executable, _, work = account_paths(self.settings)
+        _, _, work = account_paths(self.settings)
         environment = account_environment(self.settings)
-        # Grok 4.3 supports disabling reasoning for bounded telephone replies.
-        # Other model families keep their own supported default.
-        reasoning = ("--reasoning-effort", "none") if self.model_name.lower().startswith("grok-4.3") else ()
         process = await asyncio.create_subprocess_exec(
-            str(executable), "--no-auto-update", "--tools=", "--deny", "*",
-            "--no-plan", "--no-subagents", "--no-memory", "--disable-web-search", "--max-turns", "1",
-            "--system-prompt-override", AGENT_INSTRUCTIONS, "-m", self.model_name, *reasoning, "agent", "stdio",
-            "--leader-socket", str(work / "a.sock"),
+            *account_agent_command(self.settings),
             cwd=str(work), env=environment, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=65536,
         )
@@ -225,7 +232,9 @@ class GrokAccountLLM(TelAgentLLM):
     async def health(self) -> bool:
         self.remote_healthy = False
         try:
-            async with asyncio.timeout(min(2.0, self.settings.grok_account_timeout_seconds)):
+            # A cold native CLI can take over two seconds before authenticating.
+            # Health remains bounded by the configured request budget.
+            async with asyncio.timeout(min(4.0, self.settings.grok_account_timeout_seconds)):
                 await self._agent(None)
             self.remote_healthy = True
             self.last_error = ""

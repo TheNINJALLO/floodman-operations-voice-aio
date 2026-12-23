@@ -2,6 +2,8 @@
 """Check account-agent wiring without starting models, sign-in, or network I/O."""
 from __future__ import annotations
 
+import argparse
+import asyncio
 import contextlib
 import importlib
 import importlib.util
@@ -11,7 +13,35 @@ from pathlib import Path
 import sys
 
 
-def main() -> int:
+async def initialize_native_agent(settings) -> None:
+    """Check the installed Linux ABI and exact adapter argv without signing in."""
+    from app.grok_account import _ACP, _close_process, account_agent_command, account_environment, account_paths
+
+    _, _, work = account_paths(settings)
+    process = None
+    try:
+        async with asyncio.timeout(10.0):
+            process = await asyncio.create_subprocess_exec(
+                *account_agent_command(settings), cwd=str(work), env=account_environment(settings),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, limit=65536,
+            )
+            initialized = await _ACP(process).request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+            methods = initialized.get("authMethods") or []
+            method_ids = {item.get("id") for item in methods if isinstance(item, dict)}
+            assert method_ids == {"grok.com"}, "A fresh native agent must advertise interactive account sign-in only"
+    finally:
+        if process is not None:
+            cleanup = asyncio.create_task(_close_process(process))
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                await cleanup
+                raise
+    print("Native Grok initialization passed; no authentication, session, or model request sent.")
+
+
+def main(*, initialize_agent: bool = False) -> int:
     source_root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(source_root))
     data = Path(os.getenv("DATA_DIR", "/home/container/data")).resolve()
@@ -65,9 +95,13 @@ def main() -> int:
     assert "--mode" in output.getvalue() and "login" in output.getvalue()
     entrypoint = (source_root / "scripts/entrypoint.sh").read_text(encoding="utf-8")
     assert entrypoint.index("GROK_ACCOUNT_SETUP") < entrypoint.index("download_models.py")
+    if initialize_agent:
+        asyncio.run(initialize_native_agent(settings))
     print("Grok account image contract passed; streaming speech retained; no services, sign-in, or model turn started.")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--initialize-agent", action="store_true", help="Also initialize a mounted native agent without signing in")
+    raise SystemExit(main(initialize_agent=parser.parse_args().initialize_agent))

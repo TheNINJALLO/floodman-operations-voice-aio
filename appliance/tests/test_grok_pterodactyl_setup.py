@@ -40,7 +40,7 @@ def panel_helper(project_root, tmp_path, monkeypatch):
     install = Mock(return_value=settings.grok_account_executable)
     signin = Mock(return_value=0)
     status = AsyncMock(return_value=True)
-    version = Mock(return_value="grok 2.0.25 (test) [unified]")
+    version = Mock(return_value="grok 1.0.116 (test)")
     for name, method in (("install_agent", install), ("login", signin), ("account_status", status),
                          ("installed_version", version)):
         monkeypatch.setattr(script, name, method)
@@ -54,7 +54,7 @@ def existing_agent(helper):
 
 
 @pytest.mark.parametrize("installed", [False, True])
-def test_panel_login_installs_only_when_missing_and_confirms_signin(panel_helper, capsys, installed):
+def test_panel_login_ensures_pinned_native_release_before_signin(panel_helper, capsys, installed):
     helper = panel_helper
     if installed:
         existing_agent(helper)
@@ -68,7 +68,7 @@ def test_panel_login_installs_only_when_missing_and_confirms_signin(panel_helper
 
     helper.status.side_effect = status
     assert helper.script.main(["panel-setup", "--mode", "login"]) == 0
-    assert events == (["login", "status"] if installed else ["install", "login", "status"])
+    assert events == ["install", "login", "status"]
     output = capsys.readouterr()
     assert "Floodman Grok account setup mode" in output.out
     assert "Call services are stopped" in output.out
@@ -82,9 +82,40 @@ def test_failed_login_exit_does_not_attempt_status_or_resume_services(panel_help
     existing_agent(panel_helper)
     panel_helper.signin.return_value = 23
     assert panel_helper.script.main(["panel-setup", "--mode", "login"]) == 23
-    panel_helper.install.assert_not_called()
+    panel_helper.install.assert_called_once_with(panel_helper.settings)
     panel_helper.status.assert_not_awaited()
     assert "sign-in confirmed" not in capsys.readouterr().out
+
+
+def test_direct_login_also_ensures_the_pinned_agent_before_browser_signin(panel_helper):
+    existing_agent(panel_helper)
+    events = []
+    panel_helper.install.side_effect = lambda settings: events.append("install") or settings.grok_account_executable
+    panel_helper.signin.side_effect = lambda settings, **kwargs: events.append("login") or 0
+    assert panel_helper.script.main(["login", "--browser"]) == 0
+    assert events == ["install", "login"]
+    panel_helper.signin.assert_called_once_with(panel_helper.settings, browser=True)
+    panel_helper.status.assert_not_awaited()
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_failed_native_upgrade_prevents_any_account_signin(panel_helper, capsys, panel):
+    existing_agent(panel_helper)
+    panel_helper.install.side_effect = ValueError("private download failure")
+    argv = ["panel-setup", "--mode", "login"] if panel else ["login"]
+    assert panel_helper.script.main(argv) == 1
+    panel_helper.signin.assert_not_called()
+    panel_helper.status.assert_not_awaited()
+    assert "private download failure" not in capsys.readouterr().err
+
+
+def test_login_timeout_is_reported_without_authentication_details(panel_helper, capsys):
+    panel_helper.signin.side_effect = subprocess.TimeoutExpired(["grok", "private-url"], 600, stderr="secret-code")
+    assert panel_helper.script.main(["panel-setup", "--mode", "login"]) == 1
+    output = capsys.readouterr()
+    assert "TimeoutExpired" in output.err
+    assert "private-url" not in output.err and "secret-code" not in output.err
+    panel_helper.status.assert_not_awaited()
 
 
 def test_unconfirmed_login_keeps_setup_failure_visible(panel_helper, capsys):

@@ -14,6 +14,8 @@ import httpx
 import pytest
 import yaml
 
+from test_grok_account import FakeProcess, assert_reaped
+
 
 BASE_REVISION = "3be358a989cc4a665a2e56d4e9f7cb4672b8da21"
 BASE_IMAGE = "ghcr.io/theninjallo/floodman-operations-voice-aio@sha256:912f6ba69f051329fa474189f6fd258bbedcb7a7cb9587115462df382d44faf1"
@@ -75,6 +77,17 @@ def test_candidate_workflow_cannot_overwrite_a_production_tag(project_root):
     assert "--network none" in smoke and "--read-only" in smoke
     assert "--tmpfs /home/container/data:rw,uid=988,gid=988" in smoke
     assert "--entrypoint /opt/venv/bin/python" in smoke
+    installer = next(step["run"] for step in build_steps if "/scripts/grok_account.py install" in step.get("run", ""))
+    assert "--read-only" in installer and "--network none" not in installer
+    assert "source=$NATIVE_AGENT_DATA_DIR,target=/home/container/data" in installer
+    assert "install -d -m 0700" in installer and "chown 988:988" in installer
+    native = next(step["run"] for step in build_steps if "--initialize-agent" in step.get("run", ""))
+    assert "--network none" in native and "--read-only" in native
+    assert "--tmpfs /home/container/data:rw,uid=988,gid=988" in native
+    assert "source=$NATIVE_AGENT_DATA_DIR/tools/grok/bin/grok,target=/home/container/grok-native,readonly" in native
+    assert "GROK_ACCOUNT_EXECUTABLE=/home/container/grok-native" in native
+    assert "grok_account.py login" not in installer + native
+    assert "grok_account.py probe" not in installer + native
 
 
 def test_image_smoke_never_starts_models_login_or_network(project_root, tmp_path, monkeypatch, capsys):
@@ -105,3 +118,80 @@ def test_image_smoke_never_starts_models_login_or_network(project_root, tmp_path
         sys.modules.pop("app.main", None)
         if previous is not None:
             sys.modules["app.main"] = previous
+
+
+@pytest.fixture
+def native_smoke(project_root, tmp_path, monkeypatch):
+    from app.config import Settings
+
+    for key, value in {
+        "DATA_DIR": str(tmp_path), "LOCAL_VOICE_STACK": "standard", "PRIMARY_MODEL_PROFILE": "deckard",
+        "LOCAL_AI_ONLY": "true", "VOICE_LLM_PROVIDER": "auto", "VOICE_ENGINE": "tel_agent", "LOCAL_AI_DEVICE": "cpu",
+        "GROK_ACCOUNT_HOME": str(tmp_path / "grok-account"), "GROK_ACCOUNT_EXECUTABLE": str(tmp_path / "grok-native"),
+    }.items():
+        monkeypatch.setenv(key, value)
+    spec = importlib.util.spec_from_file_location("offline_grok_native_initialize", project_root / "scripts/smoke_grok_account_image.py")
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    return smoke, Settings.from_env()
+
+
+@pytest.mark.asyncio
+async def test_native_smoke_uses_exact_provider_command_and_sends_only_initialize(native_smoke, monkeypatch):
+    from app.grok_account import account_agent_command
+
+    smoke, settings = native_smoke
+
+    def initialize(process, request):
+        assert request["method"] == "initialize", "No authentication, sessions, or model requests are allowed"
+        assert request["params"] == {"protocolVersion": 1, "clientCapabilities": {}}
+        process.result(request, {"protocolVersion": 1, "authMethods": [{"id": "grok.com"}]})
+        return True
+
+    process = FakeProcess(initialize)
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    await smoke.initialize_native_agent(settings)
+    assert spawn.call_args.args == account_agent_command(settings)
+    assert spawn.call_args.kwargs["stderr"] == asyncio.subprocess.DEVNULL
+    assert spawn.call_args.kwargs["env"]["GROK_HOME"] == str(settings.grok_account_home)
+    assert len(process.received) == 1
+    assert_reaped(process)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("methods", [[{"id": "cached_token"}, {"id": "grok.com"}], [{"id": "xai.api_key"}], []])
+async def test_native_smoke_rejects_unexpected_auth_state_without_authenticating(native_smoke, monkeypatch, methods):
+    smoke, settings = native_smoke
+
+    def initialize(process, request):
+        assert request["method"] == "initialize"
+        process.result(request, {"protocolVersion": 1, "authMethods": methods})
+        return True
+
+    process = FakeProcess(initialize)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+    with pytest.raises(AssertionError, match="fresh native agent"):
+        await smoke.initialize_native_agent(settings)
+    assert len(process.received) == 1
+    assert_reaped(process)
+
+
+@pytest.mark.asyncio
+async def test_native_smoke_initialization_has_a_ten_second_deadline_and_reaps_child(native_smoke, monkeypatch):
+    smoke, settings = native_smoke
+    process = FakeProcess(lambda _process, _request: True)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+    original_timeout = asyncio.timeout
+    deadlines = []
+
+    def short_deadline(seconds):
+        deadlines.append(seconds)
+        return original_timeout(0.02)
+
+    monkeypatch.setattr(asyncio, "timeout", short_deadline)
+    with pytest.raises(TimeoutError):
+        await smoke.initialize_native_agent(settings)
+    assert deadlines == [10.0]
+    assert len(process.received) == 1 and process.received[0]["method"] == "initialize"
+    assert_reaped(process)

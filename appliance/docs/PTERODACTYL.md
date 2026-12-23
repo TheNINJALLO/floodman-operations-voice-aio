@@ -17,10 +17,11 @@ reinstalling the server.
 
 Set `GROK_ACCOUNT_SETUP=login` in Startup, then start the container during a
 maintenance window. Watch Console for the official device sign-in page and code,
-and complete sign-in in your browser. This boot installs a missing agent and
-checks sign-in before exiting. Phone services stay stopped during setup; the
-unified image's business services also stay stopped. Console is not a shell, so
-do not type the guide's Python commands there.
+and complete sign-in in your browser. This boot verifies or upgrades to the
+pinned native Grok CLI 1.0.116, then checks sign-in before exiting. The installer
+supports Linux x86_64 and Windows x86_64. Phone services stay stopped during
+setup; the unified image's business services also stay stopped. Console is not
+a shell, so do not type the guide's Python commands there.
 
 After setup exits, set `GROK_ACCOUNT_SETUP=off`,
 `VOICE_LLM_PROVIDER=grok_account`, and `LOCAL_AI_ONLY=false`, then restart

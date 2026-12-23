@@ -14,7 +14,6 @@ if (source_root / "app").is_dir():
     sys.path.insert(0, str(source_root))
 
 from app.config import Settings
-from app.grok_account import account_paths
 from app.grok_account_setup import PROBE_BUDGET_SECONDS, account_probe, account_status, install_agent, installed_version, login
 
 
@@ -51,10 +50,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.mode == "install":
                 print(f"Official Grok agent installed: {install_agent(settings)}", flush=True)
             elif args.mode == "login":
-                executable, _, _ = account_paths(settings)
-                if not executable.is_file():
-                    print("Installing the official Grok agent under DATA_DIR.", flush=True)
-                    install_agent(settings)
+                print("Ensuring the pinned native Grok agent under DATA_DIR.", flush=True)
+                install_agent(settings)
                 result = login(settings)
                 if result != 0:
                     return result
@@ -75,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "install":
             print(f"Official Grok agent installed: {install_agent(settings)}")
         elif args.command == "login":
+            install_agent(settings)
             return login(settings, browser=args.browser)
         elif args.command == "status":
             healthy = asyncio.run(account_status(settings))

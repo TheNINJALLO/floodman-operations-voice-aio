@@ -53,6 +53,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      NATIVE_AGENT_DATA_DIR: ${{ github.workspace }}/data/grok-account-native-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -83,5 +85,23 @@ jobs:
           --entrypoint /opt/venv/bin/python
           '${{ env.IMAGE }}@${{ steps.image.outputs.digest }}'
           /opt/floodman/scripts/smoke_grok_account_image.py
+      - name: Download and verify the official native agent using the built image
+        run: |
+          install -d -m 0700 "$NATIVE_AGENT_DATA_DIR"
+          sudo chown 988:988 "$NATIVE_AGENT_DATA_DIR"
+          docker run --rm --read-only \
+            --mount "type=bind,source=$NATIVE_AGENT_DATA_DIR,target=/home/container/data" \
+            --entrypoint /opt/venv/bin/python \
+            '${{ env.IMAGE }}@${{ steps.image.outputs.digest }}' \
+            /opt/floodman/scripts/grok_account.py install
+      - name: Verify native Linux agent initialization without authentication or network
+        run: >-
+          docker run --rm --network none --read-only
+          --tmpfs /home/container/data:rw,uid=988,gid=988
+          --mount "type=bind,source=$NATIVE_AGENT_DATA_DIR/tools/grok/bin/grok,target=/home/container/grok-native,readonly"
+          -e GROK_ACCOUNT_EXECUTABLE=/home/container/grok-native
+          --entrypoint /opt/venv/bin/python
+          '${{ env.IMAGE }}@${{ steps.image.outputs.digest }}'
+          /opt/floodman/scripts/smoke_grok_account_image.py --initialize-agent
       - name: Record immutable candidate for review
         run: echo '${{ env.IMAGE }}@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"

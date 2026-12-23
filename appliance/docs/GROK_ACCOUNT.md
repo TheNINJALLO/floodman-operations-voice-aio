@@ -9,6 +9,15 @@ This is an experimental answering integration. Account access depends on your
 Grok plan and current product permissions. Successful sign-in does not establish
 telephone response times or carrier audio quality.
 
+Setup pins the native Grok CLI **1.0.116** for Linux x86_64 and Windows x86_64.
+It downloads the raw `grok-1.0.116-<platform>` artifact (`.exe` on Windows) from
+the official `x.ai/cli` feed or its Google Cloud Storage fallback under
+`grok-build-public-artifacts/cli`, checks a pinned SHA256, and also requires a
+valid timestamped X Corp. signature on Windows. Other platforms are unavailable
+until their artifacts have verified pins. The unified `agent-host` CLI is not
+used for this account sign-in flow. Setup does not execute an installer script
+or change `PATH`.
+
 ## Configure the appliance
 
 Build an appliance image containing this integration, then set these values in
@@ -70,10 +79,11 @@ Do not reinstall the server or wipe its files for this change.
 2. Set **Grok Account Setup Mode** (`GROK_ACCOUNT_SETUP`) to `login`, then start
    the server. Existing valid answering settings can remain in place during
    this setup boot. It enters setup before model downloads and service startup.
-3. Watch Console. The helper installs the pinned official agent if it is missing,
-   then shows the official sign-in page and device code. Open that page in your
-   browser and complete sign-in with the Grok account Avery should use. Do not
-   send the code, passwords, session tokens, or browser cookies to chat.
+3. Watch Console. The helper ensures the pinned native agent is installed,
+   replacing an older or mismatched executable, then shows the official sign-in
+   page and device code. A matching verified executable is reused. Open that
+   page in your browser and complete sign-in with the Grok account Avery should
+   use. Do not send the code, passwords, session tokens, or browser cookies to chat.
 4. The helper checks cached account sign-in and exits. The server stopping at
    this point is expected. Optionally set `GROK_ACCOUNT_SETUP=probe` and start
    once to request one fixed synthetic account reply. This explicit probe
@@ -146,8 +156,8 @@ Installed paths differ between images:
 The unified helper uses `PYTHONPATH=/opt/voice` and
 `CONFIG_DIR=/opt/voice/config`. In either image, keep `DATA_DIR` set to the
 container's persistent data directory. `panel-setup --mode login` performs the
-same install-if-missing, device sign-in, and status sequence as the Startup
-maintenance flow.
+same pinned-agent verification or upgrade, device sign-in, and status sequence
+as the Startup maintenance flow.
 
 The helper uses the official agent. Complete the account sign-in yourself at
 the official page shown by the command. Do not send passwords, session tokens,
@@ -182,11 +192,11 @@ Treat the agent home as credential storage: protect the persistent volume and
 include it only in access-controlled backups. No ARI, AMI, AudioSocket, local AI,
 or SQLite endpoint needs public access for this connection.
 
-The verified unified agent version uses a resident daemon. Its ACP client
-connects through a private leader socket under `DATA_DIR`; the daemon and its
-account state are isolated from other Grok installations on the machine. An
-interrupted request sends `session/cancel` and closes its client. The resident
-daemon may remain running for later requests; it is not a public service.
+The native agent runs in its own process for each request, with shared leader
+mode disabled so the tool and web-search restrictions apply to every session.
+Its account state and any socket path stay under `DATA_DIR`, isolated from other
+Grok installations. An interrupted request sends `session/cancel`, closes the
+client, and reaps its process.
 Cancellation is best effort at the agent; its bounded local cleanup is separate
 from the model request deadline. Grok account usage and privacy settings apply
 to submitted answering context, and the CLI can retain local session history.
