@@ -202,3 +202,46 @@ def test_region_questions_skip_slow_second_decode_without_changing_water_or_cont
     assert needs_conversation_recovery("issue", "do you guys do efforts")
     assert needs_conversation_recovery("water_condition", "still coming in in Northern Michigan")
     assert needs_conversation_recovery("issue", "my address is in Northern Michigan")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,detail", [
+    ("What's the difference between water damage restoration and basement waterproofing?", "already inside"),
+    ("How do you check a basement that smells musty after a rainstorm?", "humidity"),
+    ("How can crawl space encapsulation help with condensation?", "dehumidifier"),
+    ("What kinds of properties does Floodman help?", "commercial property owners"),
+])
+async def test_approved_explanations_are_immediate_even_when_account_is_slow(core, question, detail):
+    core.llm.answer = AsyncMock(side_effect=AssertionError("No account wait needed"))
+    call = core.create_session("approved-explanation")
+    reply = await core.process(call, question)
+    assert detail in reply.text and call.state.stage == "issue"
+    assert not call.state.description and not core.notifier.sent
+
+
+def test_comparison_needs_both_approved_documents(core):
+    q = "What's the difference between water damage restoration and basement waterproofing?"
+    docs = core.knowledge.search(q)
+    for category in ("water_damage", "waterproofing"):
+        other = [d for d in docs if d.category != category]
+        assert not core.knowledge.conversation_answer(q, intent_query=q, documents=other)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,detail", [
+    ("What might you inspect on a bowing foundation wall?", "shifted"),
+    ("What tools might you use to dry a room after water damage?", "dehumidifiers"),
+    ("What does HEPA vacuuming have to do with mold cleanup?", "HEPA"),
+])
+async def test_detailed_questions_try_the_model_then_use_approved_process(core, question, detail):
+    core.llm.answer = AsyncMock(return_value="")
+    call = core.create_session("detail-recovery")
+    reply = await core.process(call, question)
+    core.llm.answer.assert_awaited_once()
+    assert detail in reply.text and call.state.stage == "issue"
+
+
+@pytest.mark.parametrize("configured,allowed", [(2, 2), (4, 4), (6, 6), (15, 6)])
+def test_account_knowledge_timeout_stays_bounded(core, configured, allowed):
+    provider = GrokAccountLLM(replace(core.settings, local_ai_only=False, grok_account_timeout_seconds=configured))
+    assert provider.knowledge_timeout == allowed

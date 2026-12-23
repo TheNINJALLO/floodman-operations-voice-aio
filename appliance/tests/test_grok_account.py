@@ -219,15 +219,17 @@ def test_account_home_refuses_unpinned_auth_and_preserves_the_existing_file(conf
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model,disable_reasoning", [("grok-4.3", True), ("grok-4.3-latest", True), ("grok-4.7", False)])
-async def test_account_reasoning_is_disabled_only_for_supported_model_family(configured, subprocesses, model, disable_reasoning):
-    seen, _ = subprocesses()
+@pytest.mark.parametrize("model,effort", [("grok-4.3", "none"), ("grok-4.3-latest", "none"), ("grok-4.7", "low"), ("other", "")])
+async def test_account_effort_is_supported_and_consistent_for_agent_and_session(configured, subprocesses, model, effort):
+    seen, processes = subprocesses()
     await GrokAccountLLM(replace(configured, grok_account_model=model))._chat(MESSAGES)
     args, _ = seen[0]
     assert args.index("agent") < args.index("-m") < args.index("stdio")
-    if disable_reasoning:
+    session = requests(processes[0], "session/new")[0]["params"]["_meta"]
+    assert session.get("reasoningEffort", "") == effort
+    if effort:
         assert args.index("agent") < args.index("--reasoning-effort") < args.index("stdio")
-        assert args[args.index("--reasoning-effort") + 1] == "none"
+        assert args[args.index("--reasoning-effort") + 1] == effort
     else:
         assert "--reasoning-effort" not in args
 

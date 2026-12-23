@@ -62,7 +62,7 @@ present. Other cloud provider selections keep the trial's local-only guard.
 | `GROK_ACCOUNT_EXECUTABLE` | Optional path to the official agent executable. Defaults to `DATA_DIR/tools/grok/bin/grok` (`grok.exe` on Windows). |
 | `GROK_ACCOUNT_HOME` | Agent configuration, sign-in, and session directory. Defaults to `DATA_DIR/grok-account` and must stay inside `DATA_DIR`. |
 | `GROK_ACCOUNT_MODEL` | Requested model, default `grok-4.3`; verify your account can use it. |
-| `GROK_ACCOUNT_TIMEOUT_SECONDS` | Model request and recovery budget, default four seconds, bounded to 0.2–15 seconds. Process cancellation and cleanup can add bounded time afterward. |
+| `GROK_ACCOUNT_TIMEOUT_SECONDS` | Model request and recovery budget, default four seconds, bounded to 0.2–15 seconds. Company questions use at most six seconds. Cancellation and cleanup can add bounded time afterward. |
 | `GROK_ACCOUNT_LOCAL_FALLBACK` | `false` uses approved deterministic recovery. `true` also permits the configured local model. |
 
 ## Sign in on a Pterodactyl server

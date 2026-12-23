@@ -708,8 +708,11 @@ class VoiceCore:
                     answer = await self.llm.answer(transcript, context)
                 source = {"xai-grok": "xai_model", "grok-account": "grok_account"}.get(
                     getattr(self.llm, "provider_name", ""), "local_model") if answer else "unavailable"
-            if not answer and company.process_question(transcript):
-                prepared = bank.process_answer(service["service_key"])
+            if not answer and company.process_question(transcript) and not unsupported_question:
+                fallback_service = service["service_key"]
+                if not fallback_service and re.search(r"\bbasements?\b", normalized(transcript)):
+                    fallback_service = "basement_waterproofing"
+                prepared = bank.process_answer(fallback_service)
                 if prepared:
                     answer, source = prepared.answer, "approved_faq"
         if answer:

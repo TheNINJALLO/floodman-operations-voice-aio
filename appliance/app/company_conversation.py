@@ -53,7 +53,7 @@ def search_query(text: str, dialogue: dict, description: str = "") -> str:
 
 def needs_detail(text: str) -> bool:
     return bool(re.search(
-        r"\b(?:how|why|explain|tell me|what happens|what does|what is|what s|what about|compare|difference|"
+        r"\b(?:how|why|explain|tell me|what|compare|difference|"
         r"versus|involve|process|include|which|cause|always|never|prevent|safe|health|cure|toxic)\b", normalized(text)))
 
 
@@ -78,9 +78,12 @@ def incoming_water(text: str) -> bool:
 def process_question(text: str) -> bool:
     words = normalized(text)
     return bool(not policy_question(text) and re.search(
-        r"\b(?:process|involve|what happens|what do you do|how (?:do you|does|would you)|walk me through)\b", words
-    ) and not re.search(r"\b(?:how long|how much|safe|danger|health|cure|guaranteed|always|never|prevent|"
-                         r"medical|asthma|price|duration|financing|appointment|specific|toxic|test|testing)\b", words))
+        r"\b(?:process|involves?|what happens|what do you do|how (?:do|can|does|would|is)|what (?:do|does|would|might|can|tools|equipment)|"
+        r"inspect|walk me through|how it works|explain|tell me about)\b", words
+    ) and not re.search(r"\b(?:how long|how much|safe|unsafe|danger|health|cure|guaranteed|always|never|prevent|"
+                         r"medical|asthma|price|duration|financing|appointment|specific|toxic|test|testing|"
+                         r"brands?|coverage|diagnose|how soon|how often|how many|time|will it|not|don t|"
+                         r"myself|diy|do i|can i|should i|i use|fee|payment|trucks?|colors?)\b", words))
 
 
 def supportive_opening(text: str) -> str:

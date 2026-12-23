@@ -219,6 +219,9 @@ class KnowledgeBase:
             if document.category != "company":
                 continue
             body = re.sub(r"\s+", " ", document.body).lower()
+            if (re.search(r"\bwhat (?:(?:kinds?|types?) of )?properties (?:do you|does flood ?man) (?:help|serve|work on|work with|handle)\b", words)
+                    and "homeowners and commercial property owners" in body and "rental, and multi-unit" in body):
+                return "We work with homeowners and commercial property owners. That includes rental homes and multi-unit buildings."
             if re.search(r"\b(?:in business|been around|how many years|how long (?:have|has)|experience)\b", words):
                 tenure = re.search(r"\b(?:more than|over) (?:[a-z]+|\d+) years\b", body)
                 if tenure and "northern michigan" in body:
@@ -238,6 +241,22 @@ class KnowledgeBase:
         words = " ".join(re.findall(r"[a-z0-9]+", intent_query.lower()))
         if re.search(r"\b(?:always|definitely|guarantee|guaranteed|forever|fix|cure|prevent|cost|price|insurance|warranty|how long)\b", words):
             return ""
+        if re.search(r"\b(?:difference|compare|different|versus|vs)\b", words):
+            services = self._named_services(intent_query)
+            source = {document.category: " ".join(document.body.lower().split()) for document in documents}
+            if (services == {"water_damage_restoration", "basement_waterproofing"}
+                    and "water extraction, structural drying" in source.get("water_damage", "")
+                    and "water-entry location" in source.get("waterproofing", "")
+                    and "drainage" in source["waterproofing"]):
+                return ("Restoration deals with water that's already inside. We remove it and dry the affected areas. "
+                        "Waterproofing looks at where water gets in and how to manage drainage around the basement.")
+            return ""
+        if (re.search(r"\bbasements?\b", words) and re.search(r"\b(?:musty|damp|odors?|smells?|humid|humidity)\b", words)
+                and re.search(r"\b(?:look|inspect|inspection|check|evaluate|assess)\b", words)
+                and any(doc.category == "waterproofing" and "musty odor" in doc.body.lower()
+                        and "grading, gutters" in doc.body.lower() and "humidity" in doc.body.lower() for doc in documents)):
+            return ("We check the humidity and look for damp spots where water may be getting in. "
+                    "Outside, we can also look at the gutters and how the ground slopes around the house.")
         if not documents or documents[0].category != "crawl_space":
             return ""
         document = documents[0]
@@ -248,7 +267,9 @@ class KnowledgeBase:
         if process and all(fact in body for fact in ("projects may involve a vapor barrier, sealing, drainage, dehumidification", "require inspection")):
             return "Depending on your space, the work may include a vapor barrier, sealing, drainage, or dehumidification to manage moisture."
         help_question = re.search(r"\b(?:does|would|could|can) .+ help\b", words)
-        concerns = re.search(r"\b(?:moisture|humidity|musty|smell|smells|odor|odors)\b", words)
+        concerns = re.search(r"\b(?:moisture|humidity|musty|smell|smells|odor|odors|condensation)\b", words)
+        if help_question and "condensation" in words and "condensation" in body and "sealing, drainage, dehumidification" in body:
+            return "We can check where moisture collects in the crawl space. Sealing, drainage, or a dehumidifier may help control that moisture."
         if help_question and concerns and all(fact in body for fact in ("encapsulation and moisture control", "musty odor, humidity")):
             return "We help with crawl-space moisture and concerns like musty odors. An inspection helps the team understand what's causing it."
         return ""

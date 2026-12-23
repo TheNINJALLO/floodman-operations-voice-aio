@@ -52,7 +52,7 @@ def main(*, initialize_agent: bool = False) -> int:
         "PRIMARY_MODEL_PROFILE": "haiku8b", "LOCAL_AI_DEVICE": "cpu", "VOICE_ENGINE": "tel_agent",
         "FASTER_WHISPER_MODEL": "small.en",
         "LOCAL_VOICE_STACK": "streaming_trial", "VOICE_LLM_PROVIDER": "grok_account", "LOCAL_AI_ONLY": "false",
-        "GROK_ACCOUNT_MODEL": "grok-4.3", "GROK_ACCOUNT_LOCAL_FALLBACK": "false",
+        "GROK_ACCOUNT_MODEL": "grok-4.7", "GROK_ACCOUNT_LOCAL_FALLBACK": "false",
         "POST_CALL_BRIEFINGS_ENABLED": "false", "BUSINESS_SUITE_EVENTS_ENABLED": "false",
         "FLOODMAN_TEAM_SMS_ENABLED": "false", "DEEPGRAM_API_KEY": "", "ELEVENLABS_API_KEY": "",
         "ELEVENLABS_VOICE_ID": "", "XAI_API_KEY": "must-not-be-inherited", "GROQ_API_KEY": "must-not-be-inherited",
