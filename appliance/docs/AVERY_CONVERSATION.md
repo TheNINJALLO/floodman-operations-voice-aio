@@ -39,6 +39,10 @@ It never supplies an arrival time or a booking. An explicit request such as
 “could I get one?” can refer to the preceding estimate discussion. A bare
 “yes” cannot start that request. Contact confirmations remain separate.
 
+An explicit goodbye during intake uses the ordinary caller hangup path,
+preserving the partial record without marking it complete. A caller who
+interrupts that farewell can still correct the pending detail.
+
 The knowledge model can use a short excerpt of the previous approved answer
 to resolve references such as “those”. Its facts still come from the current
 retrieval. A generated answer is never used as evidence for another one.

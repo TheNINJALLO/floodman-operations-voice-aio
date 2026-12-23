@@ -54,6 +54,15 @@ def call_completed(session: CallSession) -> bool:
     return bool(session.state.completed or session.state.metadata.get("conversation", {}).get("questions_only_complete"))
 
 
+def call_end_action(session: CallSession) -> tuple[str, str]:
+    """Use the same normal caller exit for an explicit goodbye and a hangup."""
+    if call_completed(session):
+        return "completed", "completed"
+    if session.state.metadata.get("conversation", {}).get("farewell_from"):
+        return "caller_hangup", "caller_hangup"
+    return "fallback_callback", "no_input"
+
+
 class VoiceCore:
     """Purpose-built deterministic receptionist with local-AI extraction."""
 
@@ -540,6 +549,9 @@ class VoiceCore:
         dialogue = info.setdefault("company_dialogue", {})
         info.pop("wrapup_silence_cue", None)
         info.pop("hold_timeouts", None)
+        goodbye = bool(re.search(r"\b(?:goodbye|bye)\b", normalized(transcript))) and closing_finished(transcript)
+        if goodbye:
+            info.pop("speech_fragments", None)
         if info.get("speech_fragments") and not unfinished_turn(transcript) and not hold_requested(transcript) and not identity_question(transcript):
             fragments = info.pop("speech_fragments")
             if normalized(transcript) not in {"no", "nope", "nothing else", "that s all", "that is all", "no thanks", "no that s all"}:
@@ -549,7 +561,8 @@ class VoiceCore:
         if state.stage == "done":
             # A caller may interrupt the farewell with a correction. The phone
             # driver keeps the channel open and this resumes message collection.
-            state.stage = "issue" if info.pop("questions_only_complete", False) else "anything_else"
+            resume = info.pop("farewell_from", "")
+            state.stage = "issue" if info.pop("questions_only_complete", False) else resume or "anything_else"
             state.completed = False
             info.pop("finish_after_confirmation", None)
             info.pop("completion_pending", None)
@@ -590,6 +603,18 @@ class VoiceCore:
                 state.description = transcript
                 state.stage = "service_detail"
             return self._planned(session, "I can take a message and ask the team to call you back. " + self._current_question(state))
+
+        if goodbye and state.stage not in {"anything_else", "additional_message"}:
+            if state.stage == "issue" and not state.description and dialogue.get("turns"):
+                info["questions_only_complete"] = True
+            else:
+                # Preserve partial intake for disconnect. If the caller speaks
+                # over this farewell, resume the original question exactly.
+                info["farewell_from"] = state.stage
+            state.stage = "done"
+            reply = self._planned(session, FAREWELL)
+            reply.end_call = True
+            return reply
 
         if hold_requested(transcript):
             info["hold_timeouts"] = 2

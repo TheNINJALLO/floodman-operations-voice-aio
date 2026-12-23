@@ -9,6 +9,7 @@ from app.conversation import memory
 from app.intake import address_answer, detect_flood_emergency, spoken_address
 from app.speech_activity import SpeechActivity
 from app.streaming_stt import StreamingLocalSTT, needs_conversation_recovery
+from app.voice_core import call_completed, call_end_action
 from test_company_conversation import ContextModel
 from test_conversation import core
 from test_local_streaming_trial import FakeRecognizer
@@ -185,6 +186,48 @@ async def test_context_for_grok_uses_only_current_approved_reply(core):
     assert first.text[:80] not in core.llm.calls[-1][2]
     assert "We can inspect the moisture" not in core.llm.calls[-1][2]
     assert session.state.stage == "issue" and not core.notifier.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["service_detail", "name", "address", "confirm_phone", "email", "timing_summary"])
+async def test_caller_can_end_partial_intake_without_completing_or_confirming_it(core, stage):
+    session = core.create_session("early-farewell")
+    session.state.stage = stage
+    session.state.description = "A damp wall"
+    assert call_end_action(session) == ("fallback_callback", "no_input")
+    reply = await core.process(session, "That's all I needed. Goodbye.")
+    assert reply.end_call and not reply.transfer_number and "?" not in reply.text
+    assert not session.state.confirmations and not call_completed(session)
+    assert call_end_action(session) == ("caller_hangup", "caller_hangup")
+    assert session.state.description == "A damp wall" and not core.notifier.sent
+    await core.disconnect(session)
+    assert core.notifier.sent == [("partial_hangup", True)]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_early_goodbye_keeps_the_original_correction_context(core):
+    session = core.create_session("resume-contact")
+    session.state.stage = "confirm_address"
+    session.state.address = "100 Main Street"
+    assert (await core.process(session, "Thanks, bye.")).end_call
+    reply = await core.process(session, "No, it's 101 Main Street")
+    assert not reply.end_call and session.state.stage == "confirm_address"
+    assert "101 Main" in session.state.address and "address" not in session.state.confirmations
+    assert not memory(session.state).get("farewell_from") and not core.notifier.sent
+
+
+@pytest.mark.asyncio
+async def test_goodbye_embedded_in_a_question_or_detail_is_not_final(core):
+    session = core.create_session("not-a-goodbye")
+    session.state.stage = "service_detail"
+    reply = await core.process(session, "Before I say goodbye, there's a crack in the foundation.")
+    assert not reply.end_call and "crack" in session.state.description
+    other = core.create_session("question-only-goodbye")
+    await core.process(other, "Do you offer estimates?")
+    assert (await core.process(other, "Goodbye.")).end_call
+    assert call_end_action(other) == ("completed", "completed")
+    await core.disconnect(other)
+    assert not core.notifier.sent
 
 
 VOICE = (1000).to_bytes(2, "little", signed=True) * 160

@@ -18,7 +18,7 @@ from app.registry import CallRegistry
 from app.speech_activity import SpeechActivity
 from app.stt import LocalSTT
 from app.tts import LocalTTS
-from app.voice_core import VoiceCore, call_completed
+from app.voice_core import VoiceCore, call_end_action
 
 logger = logging.getLogger(__name__)
 
@@ -792,8 +792,7 @@ class AudioSocketServer:
                     finalize = getattr(self.core, "finalize_completion", None)
                     if finalize is not None:
                         await finalize(session)
-                    outcome = "completed" if call_completed(session) else "no_input"
-                    action = "completed" if call_completed(session) else "fallback_callback"
+                    action, outcome = call_end_action(session)
                     self.registry.write_action(call_uuid, action, "", outcome)
                     break
         except Exception as exc:

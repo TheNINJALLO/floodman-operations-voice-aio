@@ -24,7 +24,7 @@ from app.intake_flow import contact_endpoint_stage
 from app.models import VoiceReply
 from app.registry import CallRegistry
 from app.tel_agent_runtime import TelAgentLLM, TelAgentSTT, TelAgentTranscriptTurn, TelAgentTTS
-from app.voice_core import CallSession, VoiceCore, call_completed
+from app.voice_core import CallSession, VoiceCore, call_end_action
 
 logger = logging.getLogger(__name__)
 
@@ -366,8 +366,8 @@ class TelAgentPhoneAgent:
                                     finalize = getattr(self.core, "finalize_completion", None)
                                     if finalize is not None:
                                         await finalize(session)
-                                    outcome = "completed" if call_completed(session) else "no_input"
-                                    self.registry.write_action(call_uuid, "completed" if call_completed(session) else "fallback_callback", "", outcome)
+                                    action, outcome = call_end_action(session)
+                                    self.registry.write_action(call_uuid, action, "", outcome)
                                     break
                                 pending_reply = None
                             last_input_at = time.perf_counter()
@@ -481,8 +481,7 @@ class TelAgentPhoneAgent:
                     finalize = getattr(self.core, "finalize_completion", None)
                     if finalize is not None:
                         await finalize(session)
-                    outcome = "completed" if call_completed(session) else "no_input"
-                    action = "completed" if call_completed(session) else "fallback_callback"
+                    action, outcome = call_end_action(session)
                     self.registry.write_action(call_uuid, action, "", outcome)
                     break
         except asyncio.CancelledError:
