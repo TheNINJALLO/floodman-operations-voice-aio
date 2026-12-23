@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.config import Settings
-from app.grok_account import GrokAccountLLM, account_environment
+from app.grok_account import AGENT_INSTRUCTIONS, GrokAccountLLM, account_environment
 from app.llm import LocalLLM
 from app.tel_agent_runtime import TelAgentLLM
 
@@ -102,6 +102,10 @@ class FakeProcess:
             "sessionId": session, "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}},
         }})
 
+    def session_result(self, request):
+        model = request["params"]["_meta"]["modelId"]
+        return {"sessionId": "call-session", "models": {"currentModelId": model}}
+
     def accept(self, request):
         if "method" not in request:
             return
@@ -118,7 +122,7 @@ class FakeProcess:
         elif method == "authenticate":
             self.result(request, {})
         elif method == "session/new":
-            self.result(request, {"sessionId": "call-session"})
+            self.result(request, self.session_result(request))
         elif method == "session/prompt":
             self.prompted.set()
             self.chunk("Approved ")
@@ -188,13 +192,41 @@ def test_account_provider_identity_has_no_model_api_key_requirement(configured):
     assert provider.model_name == "grok-4.3"
 
 
+def test_dedicated_account_home_pins_session_auth_without_replacing_existing_settings(configured):
+    policy = configured.grok_account_home / "requirements.toml"
+    account_environment(configured)
+    original = policy.read_text(encoding="utf-8") + '\n[cli]\nchannel = "stable"\n'
+    policy.write_text(original, encoding="utf-8")
+    account_environment(configured)
+    assert policy.read_text(encoding="utf-8") == original
+    assert 'preferred_method = "oidc"' in original
+    assert 'disable_api_key_auth = true' in original
+
+
+@pytest.mark.parametrize("content", [
+    '[grok_com_config]\npreferred_method = "api_key"\n',
+    '[grok_com_config]\npreferred_method = "oidc"\ndisable_api_key_auth = false\n',
+    'private-token = "' + SECRET + '"\n',
+])
+def test_account_home_refuses_unpinned_auth_and_preserves_the_existing_file(configured, content):
+    configured.grok_account_home.mkdir(parents=True, exist_ok=True)
+    policy = configured.grok_account_home / "requirements.toml"
+    policy.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        account_environment(configured)
+    assert SECRET not in str(error.value)
+    assert policy.read_text(encoding="utf-8") == content
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model,disable_reasoning", [("grok-4.3", True), ("grok-4.3-latest", True), ("grok-4.7", False)])
 async def test_account_reasoning_is_disabled_only_for_supported_model_family(configured, subprocesses, model, disable_reasoning):
     seen, _ = subprocesses()
     await GrokAccountLLM(replace(configured, grok_account_model=model))._chat(MESSAGES)
     args, _ = seen[0]
+    assert args.index("agent") < args.index("-m") < args.index("stdio")
     if disable_reasoning:
+        assert args.index("agent") < args.index("--reasoning-effort") < args.index("stdio")
         assert args[args.index("--reasoning-effort") + 1] == "none"
     else:
         assert "--reasoning-effort" not in args
@@ -215,11 +247,38 @@ async def test_account_chat_uses_cached_sign_in_and_complete_acp_answer(configur
     assert authentication["_meta"]["headless"] is True
     session = requests(process, "session/new")[0]["params"]
     assert session["mcpServers"] == []
+    assert session["_meta"]["modelId"] == "grok-4.3"
+    assert session["_meta"]["reasoningEffort"] == "none"
+    profile = session["_meta"]["agentProfile"]
+    assert profile["promptMode"] == "full" and profile["promptBody"] == AGENT_INSTRUCTIONS
+    assert profile["injectDefaultTools"] is False
+    assert profile["tools"] == profile["disallowedTools"] == ["read_file"]
+    assert profile["toolConfig"] == {"tools": [{"id": "GrokBuild:read_file"}]}
+    assert profile["agentsMd"] is profile["discoverSkills"] is profile["inheritSkills"] is False
+    assert profile["skills"] == profile["mcpServers"] == []
+    assert profile["mcpInheritance"] == "none" and profile["maxTurns"] == 1
     assert str(configured.data_dir) in session["cwd"]
     prompt = requests(process, "session/prompt")[0]["params"]
     assert prompt["sessionId"] == "call-session"
     assert CALLER in json.dumps(prompt)
     assert SECRET not in json.dumps(process.received)
+    assert_reaped(process)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("models", [None, {}, {"currentModelId": "grok-4.7"}, "invalid"])
+async def test_an_unconfirmed_or_different_model_never_receives_the_prompt(configured, subprocesses, models):
+    def handler(process, request):
+        if request["method"] == "session/new":
+            process.result(request, {"sessionId": "call-session", "models": models})
+            return True
+
+    _, processes = subprocesses(handler)
+    with pytest.raises(ValueError):
+        await GrokAccountLLM(configured)._chat(MESSAGES)
+    process = processes[0]
+    assert not requests(process, "session/prompt")
+    assert requests(process, "session/cancel")
     assert_reaped(process)
 
 
@@ -237,7 +296,7 @@ async def test_session_metadata_can_arrive_before_new_session_response(configure
             process.send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": "call-session", "update": {"sessionUpdate": kind, **fields},
             }})
-            process.result(request, {"sessionId": "call-session"})
+            process.result(request, process.session_result(request))
             return True
 
     _, processes = subprocesses(handler)
@@ -251,7 +310,7 @@ async def test_text_or_tools_cannot_arrive_before_session_identity(configured, s
     def handler(process, request):
         if request["method"] == "session/new":
             process.chunk("Unattributed reply", kind=kind)
-            process.result(request, {"sessionId": "call-session"})
+            process.result(request, process.session_result(request))
             return True
 
     _, processes = subprocesses(handler)
@@ -306,15 +365,14 @@ async def test_spawn_has_no_shell_tools_external_keys_or_external_runtime_files(
     args, options = seen[0]
     assert str(args[0]) == str(configured.grok_account_executable)
     command = args.index("agent")
-    assert args[command : command + 3] == ("agent", "--no-leader", "stdio")
+    assert args[command : command + 4] == ("agent", "--no-leader", "-m", configured.grok_account_model)
     assert "--always-approve" not in args and "--yolo" not in args
-    assert "--tools=" in args
-    assert args[args.index("--deny") + 1] == "*"
-    assert {"--no-auto-update", "--no-memory", "--no-subagents", "--disable-web-search"}.issubset(args)
+    assert {"--no-auto-update", "--disable-web-search"}.issubset(args)
     assert options.get("shell") is not True
     assert options["stderr"] == asyncio.subprocess.DEVNULL
     assert str(configured.data_dir / "runtime/grok-account") in args[args.index("--leader-socket") + 1]
     env = options["env"]
+    assert env["GROK_MEMORY"] == env["GROK_SUBAGENTS"] == "0"
     assert SECRET not in env.values()
     assert env["GROK_HOME"] == str(configured.grok_account_home)
     assert str(configured.data_dir) in str(options["cwd"])
@@ -471,7 +529,7 @@ async def test_streaming_buffers_partial_answer_until_normal_completion(configur
             elif request["method"] == "authenticate":
                 process.result(request, {})
             elif request["method"] == "session/new":
-                process.result(request, {"sessionId": "call-session"})
+                process.result(request, process.session_result(request))
             return
         process.chunk("Complete question?")
         partial.set()
@@ -533,7 +591,7 @@ async def test_cloud_and_local_account_recovery_share_one_total_budget(configure
         elif request["method"] == "authenticate":
             process.result(request, {})
         elif request["method"] == "session/new":
-            process.result(request, {"sessionId": "call-session"})
+            process.result(request, process.session_result(request))
         elif request["method"] == "session/prompt":
             await asyncio.sleep(0.12)
             process.send({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -1, "message": "Failed"}})
@@ -621,4 +679,53 @@ async def test_account_sign_out_keeps_deterministic_calls_ready(configured, main
     assert result["ready"] is True
     assert result["llm"] is False and result["llm_degraded"] is True
     assert result["llm_provider"] == "grok-account"
+
+
+@pytest.mark.asyncio
+async def test_agent_diagnostics_track_fixed_stages_and_character_count(configured, subprocesses):
+    provider = GrokAccountLLM(configured)
+    stages = {}
+
+    def observe(process, request):
+        stages[request["method"]] = provider.last_agent_diagnostics["phase"]
+
+    subprocesses(observe)
+    answer = await provider._chat(MESSAGES)
+    assert {method: stages[method] for method in ("initialize", "authenticate", "session/new", "session/prompt")} == {
+        "initialize": "initialize", "authenticate": "authenticate",
+        "session/new": "session_new", "session/prompt": "prompt",
+    }
+    assert provider.last_agent_diagnostics == {
+        "phase": "complete", "stop_reason": "end_turn", "response_length": len(answer),
+    }
+    assert CALLER not in json.dumps(provider.last_agent_diagnostics)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason,expected", [
+    ("cancelled", "cancelled"), ("max_tokens", "max_tokens"),
+    ("max_turn_requests", "max_turn_requests"), ("refusal", "refusal"),
+    (SECRET, "unknown"), ({"private": SECRET}, "unknown"),
+])
+async def test_incomplete_diagnostics_never_expose_the_partial_reply_or_raw_reason(
+    configured, subprocesses, reason, expected,
+):
+    private_reply = "Unfinished " + CALLER + SECRET
+
+    def handler(process, request):
+        if request["method"] == "session/prompt":
+            process.chunk(private_reply)
+            process.result(request, {"stopReason": reason})
+            return True
+
+    _, processes = subprocesses(handler)
+    provider = GrokAccountLLM(configured)
+    with pytest.raises(ValueError):
+        await provider._chat(MESSAGES)
+    assert provider.last_agent_diagnostics == {
+        "phase": "prompt", "stop_reason": expected, "response_length": len(private_reply),
+    }
+    assert CALLER not in json.dumps(provider.last_agent_diagnostics)
+    assert SECRET not in json.dumps(provider.last_agent_diagnostics)
+    assert_reaped(processes[0])
 

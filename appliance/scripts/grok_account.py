@@ -14,6 +14,7 @@ if (source_root / "app").is_dir():
     sys.path.insert(0, str(source_root))
 
 from app.config import Settings
+from app.grok_account import safe_agent_diagnostics
 from app.grok_account_setup import PROBE_BUDGET_SECONDS, account_probe, account_status, install_agent, installed_version, login
 
 
@@ -24,6 +25,9 @@ def run_probe(settings: Settings) -> int:
         "elapsed_ms": result["elapsed_ms"],
         "request_budget_seconds": PROBE_BUDGET_SECONDS,
     }
+    diagnostics = safe_agent_diagnostics(result.get("diagnostics"))
+    if diagnostics:
+        summary["diagnostics"] = diagnostics
     print(json.dumps(summary), flush=True)
     return 0 if summary["success"] else 1
 

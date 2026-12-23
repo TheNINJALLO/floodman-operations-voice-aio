@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from app.config import Settings
-from app.grok_account import account_environment, account_paths
+from app.grok_account import account_environment, account_paths, safe_agent_diagnostics
 
 PINNED_VERSION = "1.0.116"
 OFFICIAL_FEEDS = (
@@ -227,7 +227,7 @@ async def account_status(settings: Settings) -> bool:
                 await result
 
 
-async def account_probe(settings: Settings) -> dict[str, bool | float]:
+async def account_probe(settings: Settings) -> dict[str, bool | float | dict[str, str | int]]:
     """Request one fixed synthetic reply only when explicitly invoked."""
     from app.grok_account import GrokAccountLLM
 
@@ -270,8 +270,12 @@ async def account_probe(settings: Settings) -> dict[str, bool | float]:
         finally:
             provider_logger.removeFilter(log_filter)
             _probe_context.reset(probe_context)
-    return {
+    result: dict[str, bool | float | dict[str, str | int]] = {
         "success": success,
         "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
         "request_budget_seconds": PROBE_BUDGET_SECONDS,
     }
+    diagnostics = safe_agent_diagnostics(getattr(provider, "last_agent_diagnostics", None))
+    if diagnostics:
+        result["diagnostics"] = diagnostics
+    return result

@@ -18,6 +18,13 @@ until their artifacts have verified pins. The unified `agent-host` CLI is not
 used for this account sign-in flow. Setup does not execute an installer script
 or change `PATH`.
 
+The dedicated agent home pins account-only authentication in `requirements.toml`:
+`[grok_com_config] preferred_method = "oidc"` and `disable_api_key_auth = true`.
+Existing requirements are preserved and must contain both settings. This also
+prevents an unavailable cached session from starting another sign-in flow during
+a call. The requested model is supplied to the agent command and session setup;
+the appliance rejects a session that does not confirm that model.
+
 ## Configure the appliance
 
 Build an appliance image containing this integration, then set these values in
@@ -89,7 +96,8 @@ Do not reinstall the server or wipe its files for this change.
    once to request one fixed synthetic account reply. This explicit probe
    consumes account usage, disables local-model fallback, and uses a 15-second
    model request budget. It prints only success/failure, elapsed milliseconds,
-   and that budget. It does not use caller text or business tools. Installation,
+   that budget, and fixed diagnostic labels with the response length. It does
+   not print response text or use caller text or business tools. Installation,
    login, status, version checks, and CI smoke checks never run this probe.
 5. Set `GROK_ACCOUNT_SETUP=off`, `VOICE_LLM_PROVIDER=grok_account`, and
    `LOCAL_AI_ONLY=false`. Retain the other
@@ -186,6 +194,13 @@ receive business tools, shell access, file-editing tools, web search, or authori
 to route calls. Application code keeps control of consent, suppression,
 verification, quiet hours, DNC, reassignment, frequency, transfers, and business
 operations. Records are written locally before remote synchronization.
+
+The native ACP session profile supplies the full Avery instructions, disables
+project and skill discovery and MCP inheritance, and removes its sole curated
+tool through an explicit deny filter. Interactive CLI tool and prompt flags
+are not used as ACP controls. Verify the native agent's
+`shell.turn.tool_prep_done` log reports `tool_count=0` during the synthetic probe
+before enabling account answering.
 
 Account state, configuration, logs, and sessions belong under `DATA_DIR`.
 Treat the agent home as credential storage: protect the persistent volume and

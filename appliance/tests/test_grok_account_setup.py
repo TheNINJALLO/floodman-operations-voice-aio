@@ -440,3 +440,63 @@ def test_pterodactyl_probe_option_discloses_account_usage(project_root):
     setup_mode = next(item for item in egg["variables"] if item["env_variable"] == "GROK_ACCOUNT_SETUP")
     assert "probe" in setup_mode["rules"].partition("in:")[2].split(",")
     assert "consumes account usage" in setup_mode["description"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer,stop,phase,safe_stop", [
+    ("private unexpected answer", "end_turn", "complete", "end_turn"),
+    ("private partial answer", "max_tokens", "prompt", "max_tokens"),
+    ("private partial answer", "private stop reason", "prompt", "unknown"),
+    ("", "end_turn", "prompt", "end_turn"),
+])
+async def test_probe_reports_safe_diagnostics_for_marker_mismatch_and_incomplete_output(
+    configured, monkeypatch, capsys, caplog, answer, stop, phase, safe_stop,
+):
+    import app.grok_account as provider_module
+    from test_grok_account import FakeProcess
+
+    def handler(process, request):
+        if request["method"] == "session/prompt":
+            process.chunk(answer)
+            process.result(request, {"stopReason": stop})
+            return True
+
+    process = FakeProcess(handler)
+    monkeypatch.setattr(provider_module.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+    result = await setup.account_probe(configured)
+    assert result["success"] is False
+    assert result["diagnostics"] == {
+        "phase": phase, "stop_reason": safe_stop, "response_length": len(answer),
+    }
+    assert "private" not in json.dumps(result)
+    output = capsys.readouterr()
+    assert output.out == output.err == ""
+    assert "private" not in caplog.text
+    assert process.waited and process.returncode is not None
+
+
+@pytest.mark.parametrize("diagnostics,expected", [
+    ({"phase": "prompt", "stop_reason": "private token", "response_length": 100000,
+      "answer": "private reply", "url": "https://private.example/token"},
+     {"phase": "prompt", "stop_reason": "unknown", "response_length": 4096}),
+    ({"phase": "private account token", "stop_reason": "end_turn", "response_length": 12}, None),
+    ({"phase": ["private account token"], "response_length": 12}, None),
+    ({"phase": "prompt", "stop_reason": ["private token"], "response_length": "private reply"},
+     {"phase": "prompt", "stop_reason": "unknown", "response_length": 0}),
+])
+def test_probe_cli_whitelists_diagnostics_even_if_the_probe_result_is_untrusted(
+    configured, monkeypatch, capsys, probe_script, isolated_cli_loop_policy, diagnostics, expected,
+):
+    request = AsyncMock(return_value={
+        "success": False, "elapsed_ms": 12.3, "diagnostics": diagnostics,
+        "exception": "private account token", "answer": "private model response",
+    })
+    monkeypatch.setattr(probe_script, "account_probe", request)
+    assert probe_script.main(["probe"]) == 1
+    output = capsys.readouterr()
+    result = json.loads(output.out)
+    summary = {"success": False, "elapsed_ms": 12.3, "request_budget_seconds": 15}
+    if expected is not None:
+        summary["diagnostics"] = expected
+    assert result == summary
+    assert output.err == "" and "private" not in output.out
