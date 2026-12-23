@@ -30,7 +30,7 @@ def wording(text: str) -> str:
     words = normalized(text)
     words = re.sub(r"\byou (?:guys?|guise|folks)\b|\by all\b", "you", words)
     words = re.sub(r"\bmould\b", "mold", words)
-    words = re.sub(r"\bcrawlspace\b", "crawl space", words)
+    words = re.sub(r"\bcrawlspace(s?)\b", r"crawl space\1", words)
     words = re.sub(r"^(?:(?:oh|well|um|uh|hey|hello|hi|okay|ok|so|and|also|but|please|thanks|thank you) )+", "", words)
     words = re.sub(r"^i (?:(?:was|am|m) )?(?:just )?(?:wondering|curious|wondered|wanted to (?:ask|know)) (?:if |whether )?", "", words)
     words = re.sub(r"^(?:can|could|would) you (?:please )?tell me (?:a (?:little|bit) (?:bit )?)?(?:more )?about ", "tell me about ", words)
@@ -47,6 +47,10 @@ def wording(text: str) -> str:
         return "what services do you offer"
     if re.fullmatch(r"(?:tell me )?what (?:kind|type) of work (?:do )?you do", words):
         return "what kind of work do you do"
+    if re.fullmatch(r"how much (?:is|are|for) (?:(?:a|an|the|your) )?(?:estimates?|inspections?|consultations?)", words):
+        return "are your estimates free"
+    if re.fullmatch(r"(?:do|can|could) you (?:fix|repair) (?:a )?cracks? in (?:(?:a|my|the|our) )?foundations?(?: walls?)?", words):
+        return "do you fix foundation cracks"
     return words
 
 

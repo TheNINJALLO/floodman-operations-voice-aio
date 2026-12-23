@@ -421,6 +421,9 @@ class VoiceCore:
     def _next_reply(self, session: CallSession, *, prefix: str = "") -> VoiceReply:
         state = session.state
         info = memory(state)
+        if info.get("guided") and state.service_key == "roofing" and not state.unsupported_notice_spoken:
+            state.unsupported_notice_spoken = True
+            return self._offer_callback(session, guided.ROOFING)
         skip_details = info.get("contact_started") or info.get("wrapup_asked") or info.get("kind") == "property_message"
         next_detail = "" if skip_details else detail_stage(state)
         if next_detail:
@@ -923,6 +926,11 @@ class VoiceCore:
         service = classify_service(transcript)
         unsupported_question = service["service_status"] == "unsupported"
         answer = (prepared.answer if prepared else area_answer) if eligible else ""
+        if use_guide and eligible and service["service_key"] == "roofing":
+            # A price or timing question about roofing isn't an offer of an
+            # inspection. This also applies during a different service intake.
+            prepared = None
+            answer = guided.ROOFING_NOTICE
         if eligible and wait_question and not unsupported_question and not answer:
             answer = estimate_availability(
                 self.settings.callback_sla_hours,

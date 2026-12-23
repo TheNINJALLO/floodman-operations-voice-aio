@@ -22,7 +22,7 @@ SUPPORTED_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 UNSUPPORTED_ALIASES: dict[str, tuple[str, ...]] = {
-    "roofing": ("roof", "roofs", "roof repair", "roofing", "replace roof", "shingle"),
+    "roofing": ("roof", "roofs", "roof repair", "roofing", "replace roof", "shingle", "shingles"),
     "plumbing": ("plumber", "plumbing repair", "fix faucet", "replace pipe", "sewer line repair"),
     "electrical": ("electrician", "electrical repair", "rewire", "breaker repair"),
     "hvac": ("hvac", "furnace repair", "air conditioner", "ac repair", "duct cleaning"),

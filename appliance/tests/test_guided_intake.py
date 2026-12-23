@@ -57,7 +57,10 @@ async def test_wait_for_acceptance_and_recover_supplied_details(agent):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("first", ["Do you put on asphalt shingle roofs?", "I need metal roof repair", "Do you do roofing?"])
+@pytest.mark.parametrize("first", [
+    "Do you put on asphalt shingle roofs?", "I need metal roof repair", "Do you do roofing?",
+    "Do you install shingles?", "What would it cost to replace asphalt shingles?",
+])
 async def test_roofing_is_excluded_and_decline_never_starts_collection(agent, first):
     session = agent.create_session("roof")
     reply = await agent.process(session, first)
@@ -67,6 +70,39 @@ async def test_roofing_is_excluded_and_decline_never_starts_collection(agent, fi
     assert "something else" in refusal.text and close.end_call and not close.transfer_number
     assert not session.state.name and not session.state.confirmations and not agent.notifier.sent
     assert not call_completed(session)
+
+
+@pytest.mark.asyncio
+async def test_roofing_after_message_offer_and_during_intake(agent):
+    session = agent.create_session("roof-topic")
+    replies = await turns(agent, session, "Can I speak to someone?", "Yes", "Replacing asphalt shingles")
+    assert "don't do roofing" in replies[-1].text and session.state.stage == "callback_offer"
+    await turns(agent, session, "Yes")
+    assert session.state.stage == "name"
+    answer = await agent.process(session, "Do you offer free estimates on roofs?")
+    assert answer.text == "We don't do roofing." and session.state.stage == "name"
+    assert not session.state.name and not agent.notifier.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "entry"), [
+    ("How much are the estimates?", "company-free-inspection"),
+    ("How much is an inspection?", "company-free-inspection"),
+    ("Do you fix cracks in foundations?", "foundation-concerns"),
+    ("Do you guys encapsulate crawlspaces?", "crawl-service"),
+])
+async def test_common_variations_get_the_reviewed_answer(agent, question, entry):
+    session = agent.create_session("reviewed")
+    reply = await agent.process(session, question)
+    assert reply.text == agent.knowledge.prepared_answers.by_id[entry].answer
+    assert session.state.stage == "issue" and not agent.notifier.sent
+
+
+def test_price_of_project_is_not_price_of_estimate(agent):
+    bank = agent.knowledge.prepared_answers
+    assert not bank.match("How much is a foundation repair?")
+    assert not bank.match("How much are the estimates for repairing my roof?")
+    assert not bank.match("Do you guarantee you can fix cracks in foundations?")
 
 
 @pytest.mark.asyncio
