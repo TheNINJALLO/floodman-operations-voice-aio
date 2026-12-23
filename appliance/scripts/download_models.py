@@ -13,6 +13,7 @@ if (source_root / "app").is_dir():
     sys.path.insert(0, str(source_root))
 
 from app.model_profile import PrimaryModel, select_primary_model
+from app.config import Settings
 
 
 def verify_primary_model(path: Path, model: PrimaryModel) -> None:
@@ -94,8 +95,10 @@ def main() -> int:
     models = Path(os.getenv("MODEL_DIR", data / "models"))
     token = os.getenv("HF_TOKEN") or None
 
+    settings = Settings.from_env()
     primary = select_primary_model(models)
-    ensure_primary_model(primary, data)
+    if settings.local_llm_enabled:
+        ensure_primary_model(primary, data)
     if os.getenv("LOCAL_DECKARD_BRIEFINGS", "false").lower() == "true":
         previous = os.environ.get("PRIMARY_MODEL_PROFILE")
         try:
@@ -109,7 +112,10 @@ def main() -> int:
     if os.getenv("LOCAL_VOICE_STACK", "standard") == "streaming_trial":
         from app.local_trial_assets import ensure_speech_assets
         ensure_speech_assets(models / "local-trial")
-    print(f"Floodman primary model ready: {primary.alias} ({primary.profile})")
+    if settings.local_llm_enabled:
+        print(f"Floodman primary model ready: {primary.alias} ({primary.profile})")
+    else:
+        print("Floodman xAI answering selected; local primary model download skipped")
 
     stt_model = os.getenv("FASTER_WHISPER_MODEL", "small.en")
     if os.getenv("LOCAL_VOICE_STACK", "standard") == "streaming_trial":

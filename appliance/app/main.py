@@ -35,6 +35,8 @@ from app.db import Database
 from app.emailer import normalize_user_email
 from app.knowledge import KnowledgeBase
 from app.llm import LocalLLM
+from app.grok import GrokLLM
+from app.grok_account import GrokAccountLLM
 from app.learning import Learning
 from app.learning_provider import SourceError
 from app.notifications import TeamNotifier
@@ -93,6 +95,10 @@ class Runtime:
             self.llm = LocalLLM(settings)
             self.stt = LocalSTT(settings)
             self.tts = LocalTTS(settings)
+        if settings.voice_llm_provider == "xai":
+            self.llm = GrokLLM(settings)
+        elif settings.voice_llm_provider == "grok_account":
+            self.llm = GrokAccountLLM(settings)
         self.registry = CallRegistry(settings.runtime_dir)
         self.notifier = TeamNotifier(settings, self.database)
         self.suite_bridge = BusinessSuiteBridge(settings, self.database)
@@ -124,7 +130,10 @@ class Runtime:
         await self.stt.start()
         await self.tts.start()
         if not await self.llm.health():
-            raise RuntimeError("Local llama.cpp API is not ready")
+            if settings.voice_llm_provider in {"xai", "grok_account"}:
+                logger.warning("Grok unavailable at startup; approved call responses remain available")
+            else:
+                raise RuntimeError("Local llama.cpp API is not ready")
         await self.tts.warm(self.core.warm_phrases())
         await self.call_diagnostics.start()
         await self.audio.start()
@@ -301,17 +310,21 @@ async def health() -> dict[str, Any]:
 @app.get("/ready")
 async def ready() -> JSONResponse:
     llm = await runtime.llm.health() if runtime.ready else False
+    deterministic_fallback = settings.voice_llm_provider in {"xai", "grok_account"}
     stt_ready = getattr(runtime.stt, "ready", getattr(runtime.stt, "_model", None) is not None)
     tts_ready = getattr(runtime.tts, "ready", getattr(runtime.tts, "_kokoro", None) is not None)
     value = {
-        "ready": bool(runtime.ready and llm and stt_ready and tts_ready),
+        "ready": bool(runtime.ready and (llm or deterministic_fallback) and stt_ready and tts_ready),
         "llm": llm,
+        "llm_degraded": bool(runtime.ready and deterministic_fallback and
+                             not getattr(runtime.llm, "remote_healthy", llm)),
         "stt": stt_ready,
         "tts": tts_ready,
         "voice_engine": settings.voice_engine,
         "local_voice_stack": settings.local_voice_stack,
-        "primary_model_profile": settings.primary_model_profile,
-        "primary_model": settings.llama_model_alias,
+        "primary_model_profile": settings.voice_llm_provider if deterministic_fallback else settings.primary_model_profile,
+        "primary_model": getattr(runtime.llm, "model_name", settings.llama_model_alias),
+        "local_llm_enabled": settings.local_llm_enabled,
         "local_ai_device": settings.local_ai_device,
         "local_ai_only": settings.local_ai_only,
         "llm_provider": getattr(runtime.llm, "provider_name", "local-llama"),
@@ -1289,7 +1302,9 @@ async def assistant_page(request: Request, floodman_session: str | None = Cookie
             transfer_configured=bool(settings.emergency_transfer_number),
             callback_hours=settings.callback_sla_hours,
             approved_documents=len(runtime.knowledge.documents),
-            model_name={"deckard": "Deckard", "haiku8b": "Haiku-trained 8B (Llama)"}.get(settings.primary_model_profile, "Custom local model"),
+            model_name=("Grok account (" + settings.grok_account_model + ")" if settings.voice_llm_provider == "grok_account" else
+                        "Grok (" + settings.xai_model + ")" if settings.voice_llm_provider == "xai" else
+                        {"deckard": "Deckard", "haiku8b": "Haiku-trained 8B (Llama)"}.get(settings.primary_model_profile, "Custom local model")),
             current_voice=_voice_catalog([getattr(runtime.tts, "current_voice", settings.kokoro_voice)])[0]["name"],
             current_speed=getattr(runtime.tts, "current_speed", settings.kokoro_speed),
         ),

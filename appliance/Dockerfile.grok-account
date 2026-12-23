@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# Overlay the exact image serving Avery; speech models and native services stay inherited.
+FROM ghcr.io/theninjallo/floodman-operations-voice-aio@sha256:912f6ba69f051329fa474189f6fd258bbedcb7a7cb9587115462df382d44faf1
+
+USER root
+WORKDIR /opt/floodman
+
+# Git LF bytes from deployed source 3be358a989cc4a665a2e56d4e9f7cb4672b8da21.
+# Reject an unexpected inherited application before replacing any production file.
+RUN <<'VERIFY_BASE'
+set -eu
+sha256sum -c <<'BASE_SHA256'
+0661840ceea420fbd4156c33da5c2130293e71356a35e4316f4e6756667c125d  /opt/floodman/app/audiosocket.py
+9fce2c47be23ef27d72ae44f6241a72d67c3596a0f6161961fa0cb681ac410b8  /opt/floodman/app/config.py
+4a4c4d6518dda13220ff605fe326599f0c056f97827caab963ee35743c0c66ae  /opt/floodman/app/learning.py
+2c683ba0704e9877a34ba1c051a06bd53b79edd45445d0ee36296a60cf43a48f  /opt/floodman/app/main.py
+2669afc3774597725a23ac81f7e8e6156eb12414cf7f99ca051980a7ffbef328  /opt/floodman/app/tel_agent_runtime.py
+5cf7182a8bba3cd2b8e3db64fde449181079b394c7180e8c9ef73ad372bac2a1  /opt/floodman/app/voice_core.py
+57d5934e946afe87c5052771204f34f1f6d652bb804acc8be9b35acaab8c4013  /opt/floodman/app/llm.py
+c3c552252ded5806cb97ad97c1f839523994da8faa6401005fc7c8a94d6e8491  /opt/floodman/app/tel_agent_phone.py
+47aca836963afe64a6f4d47658097b2ddd9f45d8578aff1c650708031178eef5  /opt/floodman/app/streaming_stt.py
+f7aa9efd470dda026a8e443401f4e3710b03d6101726ac855f24a94271197145  /opt/floodman/app/pocket_tts.py
+099388af0f9550a8af2411e242e98ad5b84bf7c91ac176c0b87bd3e180a88eb1  /opt/floodman/scripts/download_models.py
+afadcb7683253df5056fae1503eb5b0fc3b5272bbd37f8314dc7a9f74d8b6ec3  /opt/floodman/scripts/entrypoint.sh
+e37f0dfe1fa63d0a8b88c7e601bf10e8b41e3f203a610d1204cb971da2b197f0  /opt/floodman/scripts/preflight.py
+5f25f0c8e20257ce963b0176cd8ab2d4a718f0f675d250698bb027981d16bae6  /opt/floodman/supervisor/supervisord.conf
+7fc40abf634fcc68f074dcd436f3b5443e49c1cb04c651c05ae12fbd91ee1063  /opt/floodman/templates/learning.html
+BASE_SHA256
+VERIFY_BASE
+
+COPY app/audiosocket.py app/config.py app/learning.py app/main.py app/tel_agent_runtime.py app/voice_core.py app/grok.py app/grok_account.py app/grok_account_setup.py ./app/
+COPY scripts/download_models.py scripts/entrypoint.sh scripts/preflight.py scripts/grok_account.py scripts/start-voice-control.sh scripts/smoke_grok_account_image.py ./scripts/
+COPY supervisor/supervisord.conf ./supervisor/
+COPY templates/learning.html ./templates/
+RUN chmod 0755 scripts/entrypoint.sh scripts/start-voice-control.sh scripts/grok_account.py scripts/smoke_grok_account_image.py
+
+ARG CANDIDATE_REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/TheNINJALLO/floodman-operations-voice-aio" \
+      org.opencontainers.image.revision="${CANDIDATE_REVISION}" \
+      org.opencontainers.image.base.digest="sha256:912f6ba69f051329fa474189f6fd258bbedcb7a7cb9587115462df382d44faf1"
+
+USER container
+WORKDIR /home/container
+# Retain the base image's entrypoint, health check, ports, Python and speech stack.

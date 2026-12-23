@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 from app.model_profile import select_primary_model
@@ -296,6 +297,17 @@ class Settings:
     log_level: str
     app_name: str = "Floodman Voice Appliance"
     timezone: str = "America/Detroit"
+    voice_llm_provider: str = "auto"
+    xai_api_key: str = field(default="", repr=False)
+    xai_model: str = "grok-4.3"
+    xai_timeout_seconds: float = 4.0
+    xai_reasoning_effort: str = "none"
+    xai_local_fallback: bool = False
+    grok_account_executable: Path | None = None
+    grok_account_home: Path | None = None
+    grok_account_model: str = "grok-4.3"
+    grok_account_timeout_seconds: float = 4.0
+    grok_account_local_fallback: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -327,12 +339,52 @@ class Settings:
         local_only_value = os.getenv("LOCAL_AI_ONLY", "true").strip().lower()
         if local_only_value not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
             raise ValueError("LOCAL_AI_ONLY must be true or false")
+        voice_llm_provider = os.getenv("VOICE_LLM_PROVIDER", "auto").strip().lower()
+        if voice_llm_provider not in {"auto", "local", "xai", "grok_account"}:
+            raise ValueError("VOICE_LLM_PROVIDER must be auto, local, xai, or grok_account")
+        if voice_llm_provider == "grok_account" and local_only_value in {"1", "true", "yes", "on"}:
+            raise ValueError("VOICE_LLM_PROVIDER=grok_account requires LOCAL_AI_ONLY=false")
+        xai_api_key = os.getenv("XAI_API_KEY", "").strip()
+        if voice_llm_provider == "xai":
+            if local_only_value in {"1", "true", "yes", "on"}:
+                raise ValueError("VOICE_LLM_PROVIDER=xai requires LOCAL_AI_ONLY=false")
+            if not xai_api_key:
+                raise ValueError("VOICE_LLM_PROVIDER=xai requires XAI_API_KEY")
+        xai_model = os.getenv("XAI_MODEL", "grok-4.3").strip()
+        if not xai_model:
+            raise ValueError("XAI_MODEL must not be empty")
+        xai_reasoning_effort = os.getenv("XAI_REASONING_EFFORT", "none").strip().lower()
+        if xai_reasoning_effort not in {"none", "low", "medium", "high"}:
+            raise ValueError("XAI_REASONING_EFFORT must be none, low, medium, or high")
+        if xai_model.lower().startswith("grok-4.7") and xai_reasoning_effort == "none":
+            raise ValueError("Grok 4.7 requires XAI_REASONING_EFFORT=low, medium, or high")
+        fallback_value = os.getenv("XAI_LOCAL_FALLBACK", "false").strip().lower()
+        if fallback_value not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ValueError("XAI_LOCAL_FALLBACK must be true or false")
+        xai_timeout = _float("XAI_TIMEOUT_SECONDS", 4.0)
+        if not math.isfinite(xai_timeout):
+            raise ValueError("XAI_TIMEOUT_SECONDS must be finite")
+        grok_executable = Path(os.getenv("GROK_ACCOUNT_EXECUTABLE", "").strip() or
+                               data / "tools" / "grok" / "bin" / ("grok.exe" if os.name == "nt" else "grok"))
+        grok_home = Path(os.getenv("GROK_ACCOUNT_HOME", "").strip() or data / "grok-account")
+        if not grok_home.resolve().is_relative_to(data.resolve()):
+            raise ValueError("GROK_ACCOUNT_HOME must stay under DATA_DIR")
+        grok_model = os.getenv("GROK_ACCOUNT_MODEL", "grok-4.3").strip()
+        if not grok_model or len(grok_model) > 200 or any(ord(char) < 32 for char in grok_model):
+            raise ValueError("GROK_ACCOUNT_MODEL must contain a model name")
+        grok_timeout = _float("GROK_ACCOUNT_TIMEOUT_SECONDS", 4.0)
+        if not math.isfinite(grok_timeout):
+            raise ValueError("GROK_ACCOUNT_TIMEOUT_SECONDS must be finite")
+        grok_fallback = os.getenv("GROK_ACCOUNT_LOCAL_FALLBACK", "false").strip().lower()
+        if grok_fallback not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            raise ValueError("GROK_ACCOUNT_LOCAL_FALLBACK must be true or false")
         primary_model = select_primary_model(models)
         local_voice_stack = os.getenv("LOCAL_VOICE_STACK", "standard").strip().lower()
         if local_voice_stack not in {"standard", "streaming_trial"}:
             raise ValueError("LOCAL_VOICE_STACK must be standard or streaming_trial")
-        if local_voice_stack == "streaming_trial" and (voice_engine != "tel_agent" or local_only_value not in {"1", "true", "yes", "on"} or local_ai_device != "cpu"):
-            raise ValueError("The streaming trial requires tel_agent, CPU, and LOCAL_AI_ONLY=true")
+        streaming_model_allowed = local_only_value in {"1", "true", "yes", "on"} or voice_llm_provider == "grok_account"
+        if local_voice_stack == "streaming_trial" and (voice_engine != "tel_agent" or not streaming_model_allowed or local_ai_device != "cpu"):
+            raise ValueError("The streaming trial requires tel_agent, CPU, and LOCAL_AI_ONLY=true or VOICE_LLM_PROVIDER=grok_account")
         if local_voice_stack == "streaming_trial" and any(not path.resolve().is_relative_to(data.resolve()) for path in (models, cache)):
             raise ValueError("Streaming trial models and caches must stay under DATA_DIR")
         if local_voice_stack == "streaming_trial" and os.getenv("FASTER_WHISPER_MODEL", "small.en") != "small.en":
@@ -480,7 +532,28 @@ class Settings:
                 min(_float("BUSINESS_SUITE_TIMEOUT_SECONDS", 5.0), 20.0),
             ),
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+            voice_llm_provider=voice_llm_provider,
+            xai_api_key=xai_api_key,
+            xai_model=xai_model,
+            xai_timeout_seconds=max(0.2, min(xai_timeout, 15.0)),
+            xai_reasoning_effort=xai_reasoning_effort,
+            xai_local_fallback=fallback_value in {"1", "true", "yes", "on"},
+            grok_account_executable=grok_executable,
+            grok_account_home=grok_home,
+            grok_account_model=grok_model,
+            grok_account_timeout_seconds=max(0.2, min(grok_timeout, 15.0)),
+            grok_account_local_fallback=grok_fallback in {"1", "true", "yes", "on"},
         )
+
+    @property
+    def local_llm_enabled(self) -> bool:
+        if self.post_call_briefings_enabled and self.briefing_backend == "primary":
+            return True
+        if self.voice_llm_provider == "xai":
+            return self.xai_local_fallback
+        if self.voice_llm_provider == "grok_account":
+            return self.grok_account_local_fallback
+        return True
 
     @property
     def llm_model_path(self) -> Path:

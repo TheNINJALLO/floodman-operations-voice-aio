@@ -688,7 +688,8 @@ class VoiceCore:
                     answer = await contextual(transcript, context, company.context_summary(recent, state.description))
                 else:
                     answer = await self.llm.answer(transcript, context)
-                source = "local_model" if answer else "unavailable"
+                source = {"xai-grok": "xai_model", "grok-account": "grok_account"}.get(
+                    getattr(self.llm, "provider_name", ""), "local_model") if answer else "unavailable"
         if answer:
             topic = prepared.service if prepared else documents[0].category if documents else classify_service(transcript).get("service_key", "")
             company.remember(dialogue, transcript, answer, topic)

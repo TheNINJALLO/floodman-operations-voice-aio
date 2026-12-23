@@ -154,7 +154,8 @@ class TelAgentLLM(LocalLLM):
         super().__init__(settings)
         self._provider: Any = None
         self._text_delta_type: Any = None
-        self._cloud_key = "" if (settings.local_ai_only or settings.primary_model_profile in {"deckard", "haiku8b"}) else os.getenv("GROQ_API_KEY", "").strip()
+        self._cloud_key = "" if (settings.local_ai_only or getattr(settings, "voice_llm_provider", "auto") != "auto"
+                                 or settings.primary_model_profile in {"deckard", "haiku8b"}) else os.getenv("GROQ_API_KEY", "").strip()
         self._base_url = (
             os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip().rstrip("/")
             if self._cloud_key
@@ -343,12 +344,13 @@ class TelAgentLLM(LocalLLM):
                 ),
             }
         )
-        async for piece in self.stream_text(
+        async with contextlib.aclosing(self.stream_text(
             messages,
             max_tokens=140,
             temperature=0.25,
-        ):
-            yield piece
+        )) as stream:
+            async for piece in stream:
+                yield piece
 
 
 class TelAgentSTT(LocalSTT):

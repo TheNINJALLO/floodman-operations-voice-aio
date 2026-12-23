@@ -1,0 +1,87 @@
+name: Build isolated Grok account candidate
+
+"on":
+  push:
+    branches: [codex/grok-account-pterodactyl-6af723cc]
+    paths: ["appliance/**", ".github/workflows/build-grok-account.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grok-account-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: appliance
+    env:
+      DATA_DIR: ${{ runner.temp }}/grok-account-data
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: appliance/pyproject.toml
+      - run: mkdir -p "$DATA_DIR/cache" "$DATA_DIR/test-tmp"
+      - run: python -m pip install --no-cache-dir '.[dev]'
+      - name: Test the complete appliance and account integration
+        run: >-
+          python -m pytest -q
+          -o cache_dir="$DATA_DIR/cache/pytest"
+          --basetemp "$DATA_DIR/test-tmp"
+          --junitxml="$DATA_DIR/grok-account-tests.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: grok-account-tests
+          path: ${{ runner.temp }}/grok-account-data/grok-account-tests.xml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve candidate image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Build and publish the immutable candidate
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./appliance
+          file: ./appliance/Dockerfile.grok-account
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:grok-account-${{ github.sha }}
+          build-args: CANDIDATE_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=grok-account
+          cache-to: type=gha,mode=max,scope=grok-account
+          provenance: mode=max
+      - name: Check account wiring in the built image without network or models
+        run: >-
+          docker run --rm --network none --read-only
+          --tmpfs /home/container/data:rw,uid=988,gid=988
+          --entrypoint /opt/venv/bin/python
+          '${{ env.IMAGE }}@${{ steps.image.outputs.digest }}'
+          /opt/floodman/scripts/smoke_grok_account_image.py
+      - name: Record immutable candidate for review
+        run: echo '${{ env.IMAGE }}@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"

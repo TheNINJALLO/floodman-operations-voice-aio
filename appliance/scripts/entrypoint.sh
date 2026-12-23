@@ -24,6 +24,12 @@ chmod 600 "${RUNTIME_ENV}"
 "${PYTHON_BIN}" /opt/floodman/scripts/envfile.py normalize "${RUNTIME_ENV}"
 eval "$("${PYTHON_BIN}" /opt/floodman/scripts/envfile.py shell-exports "${RUNTIME_ENV}" --missing-only)"
 
+# One-time account sign-in runs as the panel's foreground process. The normal
+# console belongs to supervised services and cannot execute shell commands.
+if [[ "${GROK_ACCOUNT_SETUP:-off}" != "off" && -n "${GROK_ACCOUNT_SETUP:-}" ]]; then
+  exec "${PYTHON_BIN}" /opt/floodman/scripts/grok_account.py panel-setup --mode "${GROK_ACCOUNT_SETUP}"
+fi
+
 # Wings uses a read-only container filesystem. Model/cache libraries must not
 # inherit /root/.cache from the base image or write outside persistent data.
 export HOME=/home/container
@@ -48,6 +54,8 @@ if [[ ! -f "${DATA_DIR}/service_area.yaml" ]]; then
   cp /opt/floodman/config/service_area.yaml "${DATA_DIR}/service_area.yaml"
 fi
 
+FLOODMAN_LOCAL_LLM_ENABLED="$("${PYTHON_BIN}" -c 'from app.config import Settings; print(str(Settings.from_env().local_llm_enabled).lower())')"
+export FLOODMAN_LOCAL_LLM_ENABLED
 /opt/floodman/scripts/gpu-preflight.sh
 "${PYTHON_BIN}" /opt/floodman/scripts/download_models.py
 "${PYTHON_BIN}" /opt/floodman/scripts/preflight.py

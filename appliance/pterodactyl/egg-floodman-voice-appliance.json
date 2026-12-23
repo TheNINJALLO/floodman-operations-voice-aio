@@ -16,7 +16,7 @@
     "startup": "/opt/floodman/scripts/entrypoint.sh",
     "config": {
         "files": "{}",
-        "startup": "{\"done\":\"supervisord started with pid\"}",
+        "startup": "{\"done\":[\"supervisord started with pid\",\"Floodman Grok account setup mode\"]}",
         "logs": "{}",
         "stop": "^C"
     },
@@ -506,6 +506,56 @@
             "user_viewable": true,
             "user_editable": true,
             "rules": "nullable|string|max:256",
+            "field_type": "text"
+        },
+        {
+            "name": "Grok Account Setup Mode",
+            "description": "Maintenance mode: off starts Avery normally. install, login, status, version, or probe runs the account helper instead of phone and business services, then exits. probe requests one fixed account reply and consumes account usage. For login, complete the official device sign-in shown in Console, then set this back to off and restart. Requires an image containing Grok account support.",
+            "env_variable": "GROK_ACCOUNT_SETUP",
+            "default_value": "off",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|in:off,install,login,status,version,probe",
+            "field_type": "text"
+        },
+        {
+            "name": "Answering Model Provider",
+            "description": "auto preserves current model selection; local forces local inference; grok_account uses your Grok sign-in with no developer API key. Cloud providers require Local AI Only=false.",
+            "env_variable": "VOICE_LLM_PROVIDER",
+            "default_value": "auto",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|in:auto,local,xai,grok_account",
+            "field_type": "text"
+        },
+        {
+            "name": "Grok Account Model",
+            "description": "Model requested by Avery's dedicated account agent. Confirm the signed-in account can use this model.",
+            "env_variable": "GROK_ACCOUNT_MODEL",
+            "default_value": "grok-4.3",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:128",
+            "field_type": "text"
+        },
+        {
+            "name": "Grok Account Request Timeout",
+            "description": "Seconds allowed for the account model request and optional local recovery. Cancellation cleanup can add bounded time; optional spoken wording has its own shorter budget.",
+            "env_variable": "GROK_ACCOUNT_TIMEOUT_SECONDS",
+            "default_value": "4",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|numeric|min:0.2|max:15",
+            "field_type": "text"
+        },
+        {
+            "name": "Grok Account Local Model Fallback",
+            "description": "false uses approved deterministic recovery when the account agent is unavailable. true also starts and permits the configured local LLM.",
+            "env_variable": "GROK_ACCOUNT_LOCAL_FALLBACK",
+            "default_value": "false",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|boolean",
             "field_type": "text"
         },
         {

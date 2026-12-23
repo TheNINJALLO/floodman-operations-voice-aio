@@ -176,7 +176,8 @@ class Learning:
             'holdout': sum(r['count'] for r in groups if r['split'] == 'holdout'),
             'approved': sum(r['count'] for r in groups if r['review'] == 'approved'),
             'groups': groups, 'active_calls': self.active_calls(), 'retention_days': 30,
-            'local_cursor': self.store.get('local_cursor', 0), 'last_analysis': self.store.get('last_analysis', {})}
+            'local_cursor': self.store.get('local_cursor', 0), 'last_analysis': self.store.get('last_analysis', {}),
+            'analysis_available': self.settings.briefing_backend != 'primary' or self.settings.local_llm_enabled}
 
     def control(self, action):
         controls = self.controls()
@@ -321,6 +322,7 @@ class Learning:
             return bool(db.execute("SELECT 1 FROM call_briefings WHERE status='running' OR (status='pending' AND next_attempt_at<=?) LIMIT 1", (time.time(),)).fetchone())
 
     async def analyze_one(self):
+        if self.settings.briefing_backend == 'primary' and not self.settings.local_llm_enabled: return False
         if not (await asyncio.to_thread(self.controls))['enabled'] or self.active_calls() or await asyncio.to_thread(self.briefing_busy): return False
         row = await asyncio.to_thread(self.store.next)
         if not row: return False

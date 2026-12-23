@@ -16,7 +16,9 @@ over loopback so Office, RoomFlow, estimates, tasks, and staff notifications use
 the same call/customer workflow. Business services cannot delay or terminate a
 live call.
 
-Only the carrier is required externally. Twilio or another SIP provider supplies the phone number, minutes, and SMS. `LOCAL_AI_ONLY=true` is the default and ignores retained Deepgram, Groq, and ElevenLabs credentials. The Deckard primary profile always uses the local LLM even if older cloud LLM credentials remain configured. Optional cloud inference requires an explicit custom model profile, `LOCAL_AI_ONLY=false`, and provider credentials; unavailable providers retain the configured local completion fallback.
+Only the carrier is required externally for the default local setup. Twilio or another SIP provider supplies the phone number, minutes, and SMS. `LOCAL_AI_ONLY=true` is the default and ignores retained cloud-provider credentials. `VOICE_LLM_PROVIDER=auto` preserves the existing provider selection, and the Deckard primary profile uses the local LLM in that mode. To use Grok for answering, set `VOICE_LLM_PROVIDER=xai`, `LOCAL_AI_ONLY=false`, and `XAI_API_KEY`; no custom primary profile is needed. Grok can use the existing local speech stack, and unavailable cloud replies retain approved deterministic recovery. See [Grok answering setup](docs/GROK.md) for configuration, local fallback, and data sent to xAI. With Grok selected and local fallback disabled, startup skips the local LLM unless primary background jobs require it.
+
+For a dedicated Avery agent signed in with your Grok account, use `VOICE_LLM_PROVIDER=grok_account` and `LOCAL_AI_ONLY=false`. This mode uses official account sign-in without a manually supplied xAI API key and keeps agent state under `DATA_DIR`; it has separate sessions from existing Grok.com conversations. See [Grok account setup](docs/GROK_ACCOUNT.md). Account access and live-call response times must be validated before rollout.
 
 With `VOICE_ENGINE=tel_agent`, Tel-Agent owns the full-duplex call loop rather than only
 the provider adapters: caller audio capture, streamed token-to-phrase playback,

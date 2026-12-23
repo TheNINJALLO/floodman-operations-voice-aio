@@ -22,6 +22,9 @@ chmod 0600 "${RUNTIME_ENV}"
 eval "$("${PYTHON_BIN}" /opt/floodman/scripts/envfile.py shell-exports "${RUNTIME_ENV}" --missing-only)"
 
 export CONFIG_DIR="/opt/voice/config"
+if [[ "${GROK_ACCOUNT_SETUP:-off}" != "off" && -n "${GROK_ACCOUNT_SETUP:-}" ]]; then
+  exec "${PYTHON_BIN}" /opt/floodman/scripts/grok_account.py panel-setup --mode "${GROK_ACCOUNT_SETUP}"
+fi
 export KNOWLEDGE_DIR="${KNOWLEDGE_DIR:-${DATA_DIR}/knowledge}"
 export SERVICE_AREA_PATH="${SERVICE_AREA_PATH:-${DATA_DIR}/service_area.yaml}"
 export AUDIOSOCKET_PORT=8091
@@ -40,6 +43,8 @@ if [[ ! -f "${SERVICE_AREA_PATH}" ]]; then
   cp /opt/voice/config/service_area.yaml "${SERVICE_AREA_PATH}"
 fi
 
+FLOODMAN_LOCAL_LLM_ENABLED="$("${PYTHON_BIN}" -c 'from app.config import Settings; print(str(Settings.from_env().local_llm_enabled).lower())')"
+export FLOODMAN_LOCAL_LLM_ENABLED
 /opt/floodman/scripts/gpu-preflight.sh
 "${PYTHON_BIN}" /opt/floodman/scripts/download_models.py
 "${PYTHON_BIN}" /opt/floodman/scripts/preflight.py

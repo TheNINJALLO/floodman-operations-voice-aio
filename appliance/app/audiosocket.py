@@ -687,7 +687,8 @@ class AudioSocketServer:
             session = self.core.create_session(call_uuid, metadata.get("caller_number", ""), metadata.get("called_number", ""))
             if self.diagnostics is not None:
                 connection.trace = self.diagnostics.begin(session.call_id,
-                    llm_provider="local-llama", stt_provider="local-whisper", tts_provider="local-kokoro")
+                    llm_provider=getattr(self.core.llm, "provider_name", "local-llama"),
+                    stt_provider="local-whisper", tts_provider="local-kokoro")
                 trace_token = current_trace.set(connection.trace)
             call_started = getattr(self.core, "call_started", None)
             if call_started is not None:
