@@ -46,7 +46,7 @@ def extra_acknowledgment(index: int, transcript: str = "") -> str:
     elif re.search(r"\b(?:call|phone|reach)\b.+\b(?:after|before|morning|afternoon|evening|lunch)\b", words):
         answer = "Thanks. I'll include your preferred callback time for the team."
     elif re.search(r"\b(?:worried|scared|stressed|overwhelmed|upset|nervous)\b", words):
-        answer = "I'm sorry you're dealing with this. We'll take it one step at a time."
+        answer = "That's a lot to deal with. I'll make sure the team has that detail."
     else:
         choices = ("Thank you, that's helpful.", "Thanks for explaining that.", "I understand. Thank you for letting me know.")
         answer = choices[index % len(choices)]

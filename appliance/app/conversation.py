@@ -111,7 +111,8 @@ def hold_requested(transcript: str) -> bool:
 
 def identity_question(transcript: str) -> bool:
     return normalized(transcript) in {
-        "are you a real person", "are you human", "is this a computer", "am i speaking with a computer",
+        "are you a real person", "are you human", "are you a human", "are you real", "is this a computer", "am i speaking with a computer",
+        "am i talking to a human", "am i talking to a real person", "is this a real person",
         "are you an ai", "are you a robot", "are you a person", "is this an ai",
         "who are you", "who is this", "who am i talking to", "who am i speaking with",
     }
@@ -241,6 +242,10 @@ def detail_stage(state: IntakeState) -> str:
 
 def contact_fields(state: IntakeState) -> tuple[str, ...]:
     kind = memory(state)["kind"]
+    if kind == "property_message":
+        return ("name", "phone", "address")
+    if memory(state).get("guided") and kind == "message":
+        return ("name", "phone")
     if kind in LIGHT_KINDS or state.service_status == "unsupported":
         # A documentation request can use email, but a general message does not
         # require an unrelated address or an email collection exercise.

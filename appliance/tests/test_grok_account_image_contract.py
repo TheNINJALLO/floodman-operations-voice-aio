@@ -52,7 +52,7 @@ def test_overlay_copies_only_the_reviewed_runtime_payload(project_root):
         "app/audiosocket.py", "app/config.py", "app/learning.py", "app/main.py", "app/tel_agent_runtime.py",
         "app/voice_core.py", "app/grok.py", "app/grok_account.py", "app/grok_account_setup.py",
         "app/business.py", "app/call_style.py", "app/company_conversation.py", "app/conversation.py",
-        "app/intake.py", "app/intake_flow.py", "app/tel_agent_phone.py",
+        "app/intake.py", "app/intake_flow.py", "app/tel_agent_phone.py", "app/guided_intake.py",
         "app/knowledge.py", "app/llm.py", "app/prepared_answers.py", "app/streaming_stt.py",
         "knowledge/02-common-service-questions.md",
         "scripts/download_models.py", "scripts/entrypoint.sh", "scripts/preflight.py", "scripts/grok_account.py",
@@ -61,6 +61,7 @@ def test_overlay_copies_only_the_reviewed_runtime_payload(project_root):
     }
     assert all((project_root / source).is_file() for source in sources)
     assert "USER container\nWORKDIR /home/container" in dockerfile
+    assert "ENV FLOODMAN_GUIDED_INTAKE=true" in dockerfile
     assert not re.search(r"^(?:ENTRYPOINT|CMD|EXPOSE|HEALTHCHECK)\s", dockerfile, re.M)
     assert not re.search(r"apt-get|pip install|cmake|huggingface|curl |wget ", dockerfile)
 

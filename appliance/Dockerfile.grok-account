@@ -39,7 +39,8 @@ VERIFY_BASE
 
 COPY app/audiosocket.py app/config.py app/learning.py app/main.py app/tel_agent_runtime.py app/voice_core.py app/grok.py app/grok_account.py app/grok_account_setup.py ./app/
 COPY app/business.py app/call_style.py app/company_conversation.py app/conversation.py app/knowledge.py app/llm.py app/prepared_answers.py app/streaming_stt.py ./app/
-COPY app/intake.py app/intake_flow.py app/tel_agent_phone.py ./app/
+COPY app/intake.py app/intake_flow.py app/tel_agent_phone.py app/guided_intake.py ./app/
+ENV FLOODMAN_GUIDED_INTAKE=true
 COPY knowledge/02-common-service-questions.md ./knowledge/
 COPY scripts/download_models.py scripts/entrypoint.sh scripts/preflight.py scripts/grok_account.py scripts/start-voice-control.sh scripts/smoke_grok_account_image.py ./scripts/
 COPY supervisor/supervisord.conf ./supervisor/

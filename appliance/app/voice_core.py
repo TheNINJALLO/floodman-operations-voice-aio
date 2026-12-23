@@ -8,6 +8,7 @@ from app.business import BusinessDirectory
 from app.config import Settings
 from app.call_style import GREETING, INTRODUCTION, IDENTITY, FAREWELL, estimate_availability, farewell_body, extra_acknowledgment
 from app import company_conversation as company
+from app import guided_intake as guided
 from app.call_diagnostics import emit_current
 from app.conversation import (
     DETAIL_STAGES, QUESTIONS, capture_volunteered, closing_finished, contact_fields, contact_side_detail, declined, gratitude,
@@ -97,6 +98,8 @@ class VoiceCore:
             called_number=normalize_phone(called_number),
             phone=caller,
         )
+        if getattr(self.settings, "guided_intake", False):
+            memory(state)["guided"] = True
         call_id = self.database.create_call(state)
         return CallSession(call_id=call_id, state=state)
 
@@ -128,6 +131,9 @@ class VoiceCore:
                 phrases.append(text)
 
         add(self.greeting())
+        if getattr(self.settings, "guided_intake", False):
+            for prompt in guided.PROMPTS:
+                add(prompt)
         add(INTRODUCTION)
         for stage in (
             "property_context",
@@ -230,6 +236,15 @@ class VoiceCore:
             self.suite_bridge.queue(session.call_id, session.state, "transcript-updated")
 
     def _confirmation(self, session: CallSession, field: str, *, prefix: str = "", spell_email: bool = True) -> VoiceReply:
+        info = memory(session.state)
+        if field == "address" and info.get("guided") and session.state.address:
+            asked = info.setdefault("address_parts_asked", [])
+            missing = guided.missing_address_part(session.state.address, asked)
+            if missing:
+                asked.append(missing)
+                info["address_part"] = missing
+                session.state.stage = "address"
+                return self._planned(session, prefix + guided.part_question(missing))
         parts = tuple(part for part in confirmation_parts(session.state, field, spell_email=spell_email) if part)
         speeds: tuple[float | None, ...] = ()
         if field == "email" and parts:
@@ -247,6 +262,12 @@ class VoiceCore:
         )
 
     def _current_question(self, state: IntakeState) -> str:
+        if state.stage == "callback_offer":
+            return guided.RECHECK
+        if state.stage == "message_topic":
+            return guided.TOPIC
+        if state.stage == "address" and memory(state).get("address_part"):
+            return guided.part_question(memory(state)["address_part"])
         if state.stage == "anything_else" and memory(state).get("wrapup_asked"):
             return ""
         if state.stage.startswith("confirm_"):
@@ -335,10 +356,73 @@ class VoiceCore:
         info.pop("wrapup_silence_cue", None)
         return self._planned(session, extra_acknowledgment(index, transcript))
 
+    def _offer_callback(self, session: CallSession, text: str, *, need_topic: bool = False) -> VoiceReply:
+        state = session.state
+        info = memory(state)
+        if state.stage != "callback_offer":
+            info["offer_resume"] = state.stage if info.get("contact_started") else ""
+            info.pop("offer_repeated", None)
+        info["need_topic"] = need_topic
+        state.stage = "callback_offer"
+        self._clear_interrupted_prompt(session)
+        return self._planned(session, text)
+
+    def _answer_offer(self, session: CallSession, transcript: str) -> VoiceReply | None:
+        state = session.state
+        info = memory(state)
+        decision = guided.offer_reply(transcript)
+        if not decision and re.match(r"^(?:yes|yeah|sure|okay)[,\s]+(?:my name is|this is|call me at)\b", transcript, re.I):
+            capture_volunteered(state, transcript)
+            decision = "accept"
+        if not decision and info.get("estimate_offer") and company.estimate_request_followup(transcript):
+            decision = "accept"
+        if guided.message_pushback(transcript) and info.get("person_requested"):
+            return self._planned(session, "I can't reach someone directly from here. Would a callback work instead?")
+        if not decision:
+            return None
+        if decision == "decline":
+            info.pop("need_topic", None)
+            info.pop("offer_resume", None)
+            info.pop("estimate_offer", None)
+            state.stage = "callback_declined"
+            return self._planned(session, guided.DECLINED)
+        # Agreement to talk is not contact verification or permission to dial.
+        info["offer_accepted"] = True
+        resume = info.pop("offer_resume", "")
+        if info.pop("estimate_offer", False):
+            state.description = clean(f"{state.description} Caller requested an estimate.", 4000)
+            state.stage = "service_detail"
+            info["asked"].append("service_detail")
+            return self._planned(session, "Of course. What would you like us to take a look at?")
+        if info.pop("need_topic", False):
+            state.stage = "message_topic"
+            return self._planned(session, guided.TOPIC)
+        if resume:
+            state.stage = resume
+            if resume.startswith("confirm_"):
+                return self._confirmation(session, resume.removeprefix("confirm_"))
+            return self._planned(session, self._current_question(state) or "Go ahead, I'm listening.")
+        return self._next_reply(session)
+
+    def _message_topic(self, session: CallSession, transcript: str) -> VoiceReply:
+        state = session.state
+        info = memory(state)
+        if not declined(transcript) and normalized(transcript) not in {"it s personal", "private", "i d rather not say"}:
+            state.description = clean(f"{state.description} {transcript}", 4000)
+            capture_volunteered(state, transcript)
+        service = classify_service(state.description)
+        state.service_key, state.service_status = service["service_key"], service["service_status"]
+        property_issue = state.service_status == "supported" or re.search(
+            r"\b(?:property|basement|leak|flood|water damage|crawl space|wall crack|house)\b", normalized(transcript)
+        )
+        info["kind"] = "property_message" if property_issue and state.service_status != "unsupported" else "message"
+        return self._next_reply(session)
+
     def _next_reply(self, session: CallSession, *, prefix: str = "") -> VoiceReply:
         state = session.state
         info = memory(state)
-        next_detail = "" if info.get("contact_started") or info.get("wrapup_asked") else detail_stage(state)
+        skip_details = info.get("contact_started") or info.get("wrapup_asked") or info.get("kind") == "property_message"
+        next_detail = "" if skip_details else detail_stage(state)
         if next_detail:
             state.stage = next_detail
             info["asked"].append(next_detail)
@@ -346,6 +430,9 @@ class VoiceCore:
                 question = self._current_question(state)
                 return self._assistant(session, prefix + question, speech_parts=(prefix.strip(), question))
             return self._planned(session, prefix + self._current_question(state))
+        if info.get("guided") and not (info.get("contact_started") or info.get("offer_accepted") or info.get("wrapup_asked")):
+            prompt = guided.MESSAGE if info["kind"] == "message" else guided.OFFER
+            return self._offer_callback(session, prefix + prompt)
         for field in contact_fields(state):
             confirmation = state.confirmations.get(field)
             if field in info["declined"] or (confirmation and confirmation in {getattr(state, field), "unavailable", "declined"}):
@@ -358,11 +445,13 @@ class VoiceCore:
                 return self._confirmation(session, field, prefix=prefix)
             state.stage = field
             if not info.get("contact_started"):
-                prefix += "I can pass that along. "
+                if not info.get("offer_accepted"):
+                    prefix += "I can pass that along. "
                 info["contact_started"] = True
             question = collection_question(state)
             if not prefix and field == "address" and state.confirmations.get("phone") == state.phone and state.phone:
-                prefix = "Thanks for confirming. "
+                if not info.get("guided"):
+                    prefix = "Thanks for confirming. "
             if not prefix and field == "email" and state.confirmations.get("address") == state.address and state.address:
                 question = "And what's the best email for you?"
             return self._planned(session, prefix + question)
@@ -507,10 +596,13 @@ class VoiceCore:
             return None
         self._append_interrupted_continuation(state, previous_stage, transcript)
         question = self._current_question(state)
+        opening = "Go ahead, I'm listening." if memory(state).get("guided") else "Sorry, I cut you off."
+        if memory(state).get("guided"):
+            return self._planned(session, opening)
         return self._assistant(
             session,
-            f"Sorry, I cut you off. {question}".strip(),
-            speech_parts=("Sorry, I cut you off.", question),
+            f"{opening} {question}".strip(),
+            speech_parts=(opening, question),
             pause_between_parts_ms=120,
         )
 
@@ -547,6 +639,17 @@ class VoiceCore:
         session.no_input_count = 0
         info = memory(state)
         dialogue = info.setdefault("company_dialogue", {})
+        use_guide = info.get("guided", False)
+        first_turn = use_guide and not info.get("heard_turn")
+        if use_guide and transcript:
+            info["heard_turn"] = True
+        if first_turn and state.stage == "issue" and guided.screening(transcript):
+            info["screen_wait"] = True
+            self._save(session)
+            return VoiceReply(text="", wait_for_caller=True)
+        if info.pop("screen_wait", False) and normalized(transcript) in {"hi", "hey", "hello", "hello there", "yes", "hi there"}:
+            session.introduction_pending = False
+            return self._planned(session, self.greeting())
         info.pop("wrapup_silence_cue", None)
         info.pop("hold_timeouts", None)
         goodbye = bool(re.search(r"\b(?:goodbye|bye)\b", normalized(transcript))) and closing_finished(transcript)
@@ -597,6 +700,18 @@ class VoiceCore:
             await self._notify(session, kind="emergency", partial=True)
             return self._planned(session, "If anyone is in immediate danger, call 911. I'll flag this for the team. " + self._current_question(state))
 
+        if use_guide and state.stage == "callback_offer" and not goodbye:
+            offer = self._answer_offer(session, transcript)
+            if offer:
+                return offer
+        if use_guide and (human_requested(transcript) or guided.person_request(transcript)):
+            info["person_requested"] = True
+            need_topic = not state.description and not classify_service(transcript)["service_key"] and not guided.general_message(transcript)
+            state.description = clean(f"{state.description} {transcript}", 4000)
+            capture_volunteered(state, transcript, expected=state.stage)
+            if state.stage == "issue":
+                info["kind"] = "property_message" if classify_service(transcript)["service_status"] == "supported" else "message"
+            return self._offer_callback(session, guided.PERSON, need_topic=need_topic)
         if human_requested(transcript):
             if state.stage == "issue":
                 info["kind"] = "message"
@@ -618,7 +733,62 @@ class VoiceCore:
 
         if hold_requested(transcript):
             info["hold_timeouts"] = 2
+            if use_guide:
+                self._save(session)
+                return VoiceReply(text="", wait_for_caller=True)
             return self._planned(session, "Take your time.")
+        if use_guide and state.stage == "callback_declined":
+            if closing_finished(transcript):
+                info["farewell_from"] = "callback_declined"
+                state.stage = "done"
+                reply = self._planned(session, FAREWELL)
+                reply.end_call = True
+                return reply
+            state.stage = "issue"
+            if guided.offer_reply(transcript) == "accept":
+                return self._planned(session, "What else can I help with?")
+        if use_guide and guided.callback_timing(transcript):
+            hours = self.settings.callback_sla_hours
+            window = "an hour" if hours == 1 else f"{hours} hours"
+            if state.stage == "issue" and not state.description:
+                info["kind"] = "message"
+                return self._offer_callback(session, f"The callback window is {window}. Would you like to leave a message?", need_topic=True)
+            text = f"The team follows up within {window}."
+            if state.stage == "callback_offer":
+                text += " " + guided.RECHECK
+            elif state.stage == "anything_else":
+                info["checking_answer"] = True
+                text += " " + guided.WRAP[0]
+            return self._planned(session, text)
+        if use_guide and state.stage == "issue" and guided.still_waiting(transcript):
+            info["kind"] = "message"
+            state.description = transcript
+            capture_volunteered(state, transcript)
+            return self._offer_callback(session, guided.FOLLOW_UP, need_topic=True)
+        if use_guide and state.stage == "issue" and guided.booking_request(transcript) and not company.estimate_wait(transcript):
+            requested = classify_service(transcript)
+            if requested["service_status"] != "unsupported":
+                state.description = transcript
+                state.service_key, state.service_status = requested["service_key"], requested["service_status"]
+                capture_volunteered(state, transcript)
+                return self._offer_callback(session, guided.BOOKING)
+        if use_guide and state.stage == "issue" and guided.existing_visit(transcript):
+            info["kind"] = "property_message"
+            state.description = transcript
+            capture_volunteered(state, transcript)
+            return self._offer_callback(session, guided.SCHEDULE)
+        if use_guide and state.stage == "issue" and (guided.general_message(transcript) or guided.message_only(transcript)):
+            info["kind"] = "message"
+            state.description = transcript
+            capture_volunteered(state, transcript)
+            return self._offer_callback(session, guided.MESSAGE, need_topic=guided.message_only(transcript))
+        if use_guide and state.stage == "anything_else" and info.pop("checking_answer", False):
+            decision = guided.offer_reply(transcript)
+            if decision == "accept" or normalized(transcript) in {"that covers it", "yes that helps", "yes that covers it"}:
+                return await self._finish_intake(session)
+            if decision == "decline":
+                state.stage = "additional_message"
+                return self._planned(session, "What would you like me to clear up?")
         if gratitude(transcript) and state.stage not in {"anything_else", "additional_message"}:
             return self._planned(session, "You're welcome.")
         bank = self.knowledge.prepared_answers
@@ -680,6 +850,17 @@ class VoiceCore:
                 info["speech_fragments"] = fragments[-8:]
             self._save(session)
             return VoiceReply(text="", wait_for_caller=True)
+        if use_guide and state.stage == "message_topic" and not question_like:
+            return self._message_topic(session, transcript)
+        if use_guide and state.stage == "callback_offer" and not question_like:
+            if not info.get("offer_repeated"):
+                info["offer_repeated"] = True
+                if not declined(transcript):
+                    state.description = clean(f"{state.description} {transcript}", 4000)
+                    capture_volunteered(state, transcript)
+                return self._planned(session, guided.RECHECK)
+            state.stage = "callback_declined"
+            return self._planned(session, guided.DECLINED)
         if state.stage in {"anything_else", "additional_message"}:
             info.update(wrapup_asked=True, wrapup_followup=True)
         if state.stage in {"anything_else", "additional_message"} and closing_finished(transcript):
@@ -721,6 +902,12 @@ class VoiceCore:
             "no", "nope", "nah", "none", "not sure", "i don t know", "i do not know",
         }
         if field in {"name", "phone", "address", "email"} and declined(transcript) and not negative_confirmation and not question_like:
+            if use_guide and field == "address" and info.pop("address_part", None) and state.address:
+                # Declining a missing ZIP or house number does not erase the
+                # street the caller already supplied. Leave it unconfirmed.
+                state.metadata["unconfirmed_address"] = state.address
+                state.confirmations["address"] = "unavailable"
+                return self._next_reply(session, prefix="I'll keep the part you gave me. ")
             if field == "email":
                 if state.email:
                     state.metadata["unconfirmed_email"] = state.email
@@ -790,6 +977,25 @@ class VoiceCore:
             if prepared:
                 dialogue["faq_id"] = prepared.id
                 emit_current("company_faq", reason=prepared.id, stage=state.stage)
+            if use_guide and state.stage in {"anything_else", "additional_message"}:
+                state.stage = "anything_else"
+                if not answer.endswith("?"):
+                    info["checking_answer"] = True
+                    count = info.get("answered_at_close", 0)
+                    info["answered_at_close"] = count + 1
+                    return self._planned(session, answer + " " + guided.WRAP[count % len(guided.WRAP)])
+            if use_guide and state.stage == "callback_offer":
+                return self._planned(session, answer if answer.endswith("?") else answer + " " + guided.RECHECK)
+            if use_guide and state.stage == "issue" and wait_question and not unsupported_question:
+                info["estimate_offer"] = True
+                return self._offer_callback(session, answer + " Would you like to do that?")
+            if use_guide and state.stage == "issue" and unsupported_question:
+                state.description = transcript
+                state.service_key, state.service_status = service["service_key"], "unsupported"
+                state.unsupported_notice_spoken = True
+                if service["service_key"] == "roofing":
+                    return self._offer_callback(session, guided.ROOFING)
+                return self._offer_callback(session, "We don't offer that service. Would you like me to take a message anyway?")
             if state.stage == "issue" and intake_request:
                 state.description = transcript
                 state.service_status = service["service_status"]
@@ -804,6 +1010,10 @@ class VoiceCore:
             emit_current("company_answer", reason="unavailable", stage=state.stage)
             answer = company.missing_answer(transcript)
             company.remember(dialogue, transcript, answer)
+            if use_guide and state.stage == "issue" and "take a message" in answer:
+                info["kind"] = "message"
+                state.description = transcript
+                return self._offer_callback(session, "I don't have that detail here. Would you like a callback about it?")
             return self._planned(session, answer)
 
         if state.stage == "anything_else":
@@ -830,6 +1040,10 @@ class VoiceCore:
             prefix = ""
             if state.service_status == "unsupported":
                 state.unsupported_notice_spoken = True
+                if use_guide:
+                    if state.service_key == "roofing":
+                        return self._offer_callback(session, guided.ROOFING)
+                    return self._offer_callback(session, "We don't offer that service. Would you like me to take a message anyway?")
                 prefix = "That is not a service Floodman offers, but I will still send the details to the team. "
             elif company.incoming_water(transcript):
                 water = bank.by_id.get("water-service")
@@ -857,6 +1071,8 @@ class VoiceCore:
             return self._next_reply(session)
 
         if state.stage == "name":
+            if use_guide and guided.offer_reply(transcript) == "accept":
+                return self._planned(session, "What name should I put on the message?")
             state.name = name_answer(transcript)
             if not state.name:
                 return self._assistant(session, collection_question(state))
@@ -955,7 +1171,7 @@ class VoiceCore:
             return self._confirmation(session, "email", spell_email=spell_email)
 
         if state.stage == "phone":
-            state.phone = phone_answer(transcript)
+            state.phone = (guided.spoken_callback(transcript) if use_guide else "") or phone_answer(transcript)
             if not state.phone:
                 return self._retry_contact(session, "phone", "Could you say the callback number again, including the area code?")
             state.stage = "confirm_phone"
@@ -963,10 +1179,10 @@ class VoiceCore:
 
         if state.stage == "confirm_phone":
             decision = normalize_confirmation(transcript)
-            if decision == "yes":
+            replacement = (guided.spoken_callback(transcript) if use_guide else "") or normalize_phone(transcript)
+            if decision == "yes" and not (use_guide and replacement and replacement != state.phone):
                 state.confirmations["phone"] = state.phone
                 return await self._after_confirmation(session)
-            replacement = normalize_phone(transcript)
             if replacement:
                 state.phone = replacement
                 return self._confirmation(session, "phone")
@@ -980,6 +1196,19 @@ class VoiceCore:
 
         if state.stage == "address":
             candidate = address_answer(transcript)
+            part = info.pop("address_part", "")
+            if part:
+                completed = guided.complete_address_part(state.address, part, transcript)
+                if completed:
+                    candidate = completed
+                elif not re.match(r"^\d+\s+[a-zA-Z]", candidate):
+                    candidate = state.address
+            if use_guide and not re.search(r"\d", candidate) and re.search(
+                r"\b(?:street|st|rd|road|avenue|ave|lane|ln|drive|dr|court|ct|blvd|way)\b", normalized(candidate)
+            ):
+                state.address = candidate
+                state.stage = "confirm_address"
+                return self._confirmation(session, "address")
             if not re.search(r"\d", candidate):
                 return self._retry_contact(session, "address", "Could you give me the street address?")
             state.address = candidate
@@ -1009,6 +1238,8 @@ class VoiceCore:
                     return self._unavailable_contact(session, "address")
                 state.stage = "address"
                 state.address = ""
+                info.pop("address_parts_asked", None)
+                info.pop("address_part", None)
                 state.confirmations.pop("address", None)
                 state.service_area_status, state.service_area_city = "unknown", ""
                 return self._assistant(session, "Let's get that right. Please repeat the service address.")
@@ -1056,6 +1287,10 @@ class VoiceCore:
             return await self._finish_intake(session)
         session.no_input_count += 1
         if session.no_input_count == 1:
+            if info.get("guided"):
+                question = self._current_question(session.state)
+                if question:
+                    return self._planned(session, question)
             return self._planned(session, "Are you still there? I can wait a moment.")
         if session.no_input_count == 2:
             return self._planned(session, "I'm still here. Say hello when you're ready.")

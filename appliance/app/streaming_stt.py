@@ -10,6 +10,7 @@ import numpy as np
 
 from app.call_diagnostics import emit_current
 from app.company_conversation import estimate_request_followup, estimate_wait
+from app.guided_intake import screening
 from app.config import Settings
 from app.conversation import closing_finished, gratitude, hold_requested, unfinished_turn
 from app.intake import normalized
@@ -53,6 +54,8 @@ def needs_conversation_recovery(stage: str, text: str) -> bool:
         return False
     if stage == "water_condition":
         return True  # Accurate negation matters to the existing urgency rules.
+    if stage == "issue" and screening(text):
+        return False
     if re.search(r"\bmy (?:email|address|phone|number)\b|@", text, re.I):
         return True
     # The streaming recognizer can already hear complete short follow-ups.

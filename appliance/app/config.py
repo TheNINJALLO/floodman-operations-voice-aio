@@ -308,6 +308,7 @@ class Settings:
     grok_account_model: str = "grok-4.3"
     grok_account_timeout_seconds: float = 4.0
     grok_account_local_fallback: bool = False
+    guided_intake: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -543,6 +544,7 @@ class Settings:
             grok_account_model=grok_model,
             grok_account_timeout_seconds=max(0.2, min(grok_timeout, 15.0)),
             grok_account_local_fallback=grok_fallback in {"1", "true", "yes", "on"},
+            guided_intake=_bool("FLOODMAN_GUIDED_INTAKE", False),
         )
 
     @property

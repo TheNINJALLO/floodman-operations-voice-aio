@@ -9,6 +9,9 @@ CONTACT_ORDER = ("name", "phone", "address", "email")
 
 def collection_question(state: IntakeState) -> str:
     stage = state.stage
+    guided = state.metadata.get("conversation", {}).get("guided")
+    if guided and stage == "address":
+        return "May I have the service address, including the city and ZIP code?"
     if stage in QUESTIONS:
         return QUESTIONS[stage]
     if stage == "issue":
@@ -62,6 +65,9 @@ def confirmation_parts(state: IntakeState, field: str, *, spell_email: bool = Tr
             return "I have no email address for you", "Is that correct?"
         return f"I have {spoken_email(value, spell=spell_email)}", "Is that correct?"
     if field == "phone":
+        if state.metadata.get("conversation", {}).get("guided") and value:
+            intro = "You're calling from" if value == state.caller_number else "I have"
+            return f"{intro} {spoken_phone(value, grouped=True)}", "Is that the best number to reach you?"
         if value and value == state.caller_number:
             return "", "Is this the best number to call you back on?"
         return f"I have {spoken_phone(value)}", "Is that the best number to reach you?"

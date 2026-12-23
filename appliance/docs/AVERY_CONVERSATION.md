@@ -54,3 +54,22 @@ nonquiet frame or a stream reset discards the candidate. A failed or empty
 candidate falls back to full audio. Only one optional decode may run at a
 time across all calls. The diagnostic event `stt_overlap` records the stage
 and outcome without duplicating personal details.
+
+## Guided intake
+
+The Grok account image sets `FLOODMAN_GUIDED_INTAKE=true`. Other images can
+enable it with the same setting. Setting it to false restores the previous
+intake sequence. The server and simulator use the same conversation code.
+
+Avery explains the callback and waits for a response before requesting
+details. A caller who asks for a person can first agree to leave a message,
+then explain the subject. Non-property messages skip address and email.
+An affirmative response to a callback offer cannot confirm a phone number,
+verify an account, authorize outreach or book an appointment.
+
+The assistant reads callback numbers in groups of three, three, two and
+two digits. It asks separately about missing address details and accepts a
+partial address for follow-up. Only a short Google screening announcement
+on the first turn triggers a silent handoff. Speech cannot send keypad
+tones. Active flood transfers continue to take priority over all collection.
+Roofing remains outside the service list.

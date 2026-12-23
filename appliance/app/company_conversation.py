@@ -104,7 +104,7 @@ def missing_answer(text: str) -> str:
     """Ask for a clearer service name without guessing what the caller said."""
     words = normalized(text)
     if not policy_question(text) and re.match(r"^(?:do|can|could) you (?:guys |guise )?(?:do|handle|work on|help with|take care of)\b", words):
-        return "Sorry, I missed the kind of work you meant. What's going on at the property?"
+        return "I missed the kind of work you meant. What's going on at the property?"
     if re.search(r"\b(?:office hours|open|close|closed)\b", words):
         return "I don't have the regular office hours here. You can call any time for urgent water damage."
     return "I don't have that detail handy. I can take a message if you'd like."

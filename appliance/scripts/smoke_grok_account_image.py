@@ -95,6 +95,13 @@ def main(*, initialize_agent: bool = False) -> int:
     assert confirmation_parts(state, "address") == ("That's one, two, three, Main Street", "Is that the right address?")
     state.metadata["conversation"] = {"farewell_from": "address"}
     assert call_end_action(CallSession(0, state)) == ("caller_hangup", "caller_hangup")
+    from app.guided_intake import offer_reply
+    assert offer_reply("Yes, please.") == "accept"
+    if os.getenv("FLOODMAN_GUIDED_INTAKE") == "true":
+        assert settings.guided_intake
+        state.metadata["conversation"]["guided"] = True
+        state.phone = state.caller_number = "+12315550123"
+        assert confirmation_parts(state, "phone")[0].endswith("two three one, five five five, zero one, two three")
 
     helper_path = source_root / "scripts/grok_account.py"
     spec = importlib.util.spec_from_file_location("grok_account_image_helper", helper_path)

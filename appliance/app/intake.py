@@ -170,10 +170,13 @@ def normalize_name(value: Any) -> str:
     return clean(text, 120).strip(" .,;:!?\t\r\n")
 
 
-def spoken_phone(value: str) -> str:
+def spoken_phone(value: str, *, grouped: bool = False) -> str:
     digits = re.sub(r"\D", "", value)
     if len(digits) == 11 and digits.startswith("1"):
         digits = digits[1:]
+    if grouped and len(digits) == 10:
+        return ", ".join(" ".join(_spoken_character(digit) for digit in group)
+                         for group in (digits[:3], digits[3:6], digits[6:8], digits[8:]))
     return ", ".join(_spoken_character(character) for character in digits)
 
 
@@ -199,6 +202,11 @@ def spoken_email(value: str, *, spell: bool = False) -> str:
 
 def spoken_address(value: str) -> str:
     """Read every address and ZIP digit separately while preserving the words."""
+    suffixes = {"st": "Street", "ave": "Avenue", "rd": "Road", "blvd": "Boulevard",
+                "dr": "Drive", "ln": "Lane", "ct": "Court", "cres": "Crescent"}
+    # Only a street suffix, never the prefix in "St. Ignace" or "Dr. Smith".
+    value = re.sub(r"(?<=[A-Za-z] )(st|ave|rd|blvd|dr|ln|ct|cres)\b\.?(?=[ ,]|$)",
+                   lambda m: suffixes[m[1].lower()], clean(value, 500), count=1, flags=re.I)
     parts: list[str] = []
     for character in clean(value, 500).strip(" .,;:!?"):
         if character.isdigit():
